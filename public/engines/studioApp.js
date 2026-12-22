@@ -988,9 +988,77 @@ import {FLOOR_MODES,CAMERA_PRESETS,QUALITY_PRESETS,LABEL_MODES,DISPLAY_PRESETS,n
   const ctx = canvas.getContext('2d');
   const bookView = document.getElementById('bookView');
   const flipBookView = document.getElementById('flipBookView');
+  const viewport = document.getElementById('viewport');
+  const galleryQuickViews = document.getElementById('galleryQuickViews');
+  const legacyCanvasSize = { width: canvas.width, height: canvas.height };
+
+  function syncGalleryQuickViews() {
+    const gallery = currentStage === 'gallery';
+    galleryQuickViews.hidden = !gallery;
+    viewport.classList.toggle('gallery-viewport', gallery);
+    if (gallery) {
+      const preset = normalizeGallerySettings(state.gallery).viewPreset;
+      galleryQuickViews.querySelectorAll('[data-gallery-view]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.galleryView === preset));
+      });
+    }
+  }
+
+  function setGalleryView(preset) {
+    if (currentStage !== 'gallery' || !CAMERA_PRESETS.some(([id]) => id === preset)) return;
+    if (state.gallery.viewPreset !== preset || viewZoom !== 1) {
+      pushUndo();
+      state.gallery.viewPreset = preset;
+      viewZoom = 1;
+    }
+    return renderAll();
+  }
+  galleryQuickViews.addEventListener('click', event => {
+    const button = event.target.closest('[data-gallery-view]');
+    if (button) setGalleryView(button.dataset.galleryView);
+  });
+
+  // Keep drawing coordinates at the actual viewport aspect, never CSS-stretch
+  // the old fixed frame. A minimum logical size keeps labels usable on small
+  // screens; a uniform upper cap prevents excessive software rendering costs.
+  function resizeGalleryCanvas() {
+    const gallery = currentStage === 'gallery';
+    let {width, height} = legacyCanvasSize;
+    if (gallery) {
+      const style = getComputedStyle(canvas);
+      const w = canvas.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const h = canvas.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      if (w < 2 || h < 2) return false;
+      const scale = Math.min(Math.max(1, 480/w, 400/h), 2560/Math.max(w,h));
+      width = Math.max(1, Math.round(w*scale));
+      height = Math.max(1, Math.round(h*scale));
+    }
+    if (canvas.width === width && canvas.height === height) return false;
+    if (gallery) {
+      // Invalidate asynchronous frames and old click targets when size changes.
+      galleryRenderRevision++;
+      galleryHitBoxes = [];
+      galleryDrag = null;
+    }
+    canvas.width = width;
+    canvas.height = height;
+    return true;
+  }
+
+  let galleryResizeTimer;
+  const galleryResizeObserver = new ResizeObserver(() => {
+    if (currentStage !== 'gallery' || !state) return;
+    clearTimeout(galleryResizeTimer);
+    galleryResizeTimer = setTimeout(() => {
+      if (currentStage === 'gallery' && resizeGalleryCanvas()) render();
+    }, 100);
+  });
+  galleryResizeObserver.observe(viewport);
+
 
   async function render() {
     if (!state) return;
+    syncGalleryQuickViews();
     if (!selectedGalleryRollId && state.gallery.rolls.length) {
       selectedGalleryRollId = state.gallery.rolls[0].id;
     }
@@ -1027,6 +1095,7 @@ import {FLOOR_MODES,CAMERA_PRESETS,QUALITY_PRESETS,LABEL_MODES,DISPLAY_PRESETS,n
     flipBookView.style.display = 'none';
     bookView.style.display = 'none';
     canvas.style.display = 'block';
+    resizeGalleryCanvas();
 
     const d = getActiveDesign();
     if (currentStage === 'source') await drawSourceStage(ctx, canvas.width, canvas.height, d);
@@ -3294,7 +3363,7 @@ import {FLOOR_MODES,CAMERA_PRESETS,QUALITY_PRESETS,LABEL_MODES,DISPLAY_PRESETS,n
       const change=(id,key,parse=v=>v)=>on(id,'change',e=>{pushUndo();g[key]=parse(e.target.value);renderAll();});
       const check=(id,key)=>on(id,'change',e=>{pushUndo();g[key]=e.target.checked;renderAll();});
       change('gFloorMode','floorMode');change('gFloorRotation','floorRotationDeg',Number);
-      change('gView','viewPreset');change('gSpacing','spacingCm',v=>clampNumber(v,0,150,2));
+      on('gView','change',e=>setGalleryView(e.target.value));change('gSpacing','spacingCm',v=>clampNumber(v,0,150,2));
       change('gTitle','collectionTitle',v=>v.slice(0,100));change('gLabels','labelMode');
       change('gQuality','qualityPreset');change('gFov','cameraFovDeg',v=>clampNumber(v,22,58,34));
       change('gDecorCount','decorCount',v=>Math.round(clampNumber(v,0,5,2)));change('gDecorLight','sideDecorLightIntensity',v=>clampNumber(v,0,1.5,.65));
@@ -3907,6 +3976,10 @@ import {FLOOR_MODES,CAMERA_PRESETS,QUALITY_PRESETS,LABEL_MODES,DISPLAY_PRESETS,n
 
   function getCanvasPos(e) {
     const r = canvas.getBoundingClientRect();
+    if (currentStage === 'gallery') return {
+      x: (e.clientX - r.left - canvas.clientLeft) * canvas.width / canvas.clientWidth,
+      y: (e.clientY - r.top - canvas.clientTop) * canvas.height / canvas.clientHeight
+    };
     return {
       x: (e.clientX - r.left) * (canvas.width / r.width),
       y: (e.clientY - r.top) * (canvas.height / r.height)
