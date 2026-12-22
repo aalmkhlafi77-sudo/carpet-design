@@ -6,11 +6,12 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
-    "build": "node --check server.js && node --check public/engines/rollGalleryMath.js && node --check public/engines/homography.js && node --check public/engines/carpetPaletteEngine.js && node --check public/engines/designCommercialBridge.js && node --check public/engines/qrHelper.js && node --check public/engines/studioApp.js",
-    "lint": "node --check server.js && node --check public/engines/rollGalleryMath.js && node --check public/engines/homography.js && node --check public/engines/carpetPaletteEngine.js && node --check public/engines/designCommercialBridge.js && node --check public/engines/qrHelper.js && node --check public/engines/studioApp.js"
+    "build": "node --check server.js && node --check public/engines/rollGalleryMath.js && node --check public/engines/homography.js && node --check public/engines/carpetPaletteEngine.js && node --check public/engines/designCommercialBridge.js && node --check public/engines/qrHelper.js && node --check public/engines/studioApp.js && node --check public/engines/gallerySurface.js && node --check public/engines/gallery3D.js",
+    "lint": "node --check server.js && node --check public/engines/rollGalleryMath.js && node --check public/engines/homography.js && node --check public/engines/carpetPaletteEngine.js && node --check public/engines/designCommercialBridge.js && node --check public/engines/qrHelper.js && node --check public/engines/studioApp.js && node --check public/engines/gallerySurface.js && node --check public/engines/gallery3D.js"
   },
   "dependencies": {
     "express": "^5.1.0",
-    "qrcode-generator": "^2.0.4"
+    "qrcode-generator": "^2.0.4",
+    "three": "0.187.0"
   }
 }
