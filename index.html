@@ -1,0 +1,2255 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>استوديو السجاد والموكيت — v2.1</title>
+  <style>
+    :root {
+      --bg: #0d0f14;
+      --panel: #151922;
+      --panel-2: #1c2230;
+      --border: #2a3245;
+      --text: #eef1f7;
+      --muted: #9aa4b8;
+      --accent: #d4af37;
+      --accent-2: #22c5a6;
+      --danger: #e55353;
+      --radius: 10px;
+      --font: "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: var(--bg); color: var(--text);
+      font-family: var(--font); font-size: 13px;
+      overflow: hidden;
+    }
+    button, input, select, textarea {
+      font-family: inherit; font-size: 12px; color: var(--text);
+    }
+    button {
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 7px; padding: 6px 10px; cursor: pointer;
+      transition: .15s border-color, .15s background;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary {
+      background: linear-gradient(135deg, #c79f28, #e6c65c);
+      color: #111; border-color: transparent; font-weight: 700;
+    }
+    button.teal {
+      background: rgba(34, 197, 166, .16); border-color: var(--accent-2); color: #7ff0dc;
+    }
+    button.danger {
+      background: rgba(229, 83, 83, .14); border-color: var(--danger); color: #ff9d9d;
+    }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    input, select, textarea {
+      width: 100%; background: #0f131b; border: 1px solid var(--border);
+      border-radius: 6px; padding: 5px 8px;
+    }
+    input[type="checkbox"] { width: auto; }
+    input[type="color"] { padding: 1px; height: 28px; cursor: pointer; }
+    label { display: block; color: var(--muted); font-size: 11px; margin-bottom: 3px; }
+    .app {
+      display: grid;
+      grid-template-rows: 52px 1fr;
+      height: 100vh;
+    }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 0 12px; background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; }
+    .brand-badge {
+      width: 30px; height: 30px; border-radius: 8px;
+      background: linear-gradient(135deg, var(--accent), #8e6e18);
+      color: #111; display: grid; place-items: center; font-weight: 900;
+    }
+    .toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .status { font-size: 11px; color: var(--muted); padding-inline: 6px; }
+    .workspace {
+      display: grid;
+      grid-template-columns: 185px 1fr 345px;
+      min-height: 0;
+    }
+    nav.stages {
+      background: var(--panel); border-left: 1px solid var(--border);
+      padding: 10px 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px;
+    }
+    .stage-btn {
+      text-align: right; padding: 9px 10px; border-radius: 8px;
+      border: 1px solid transparent; background: transparent; color: var(--muted);
+      display: flex; align-items: center; gap: 8px; font-weight: 600;
+    }
+    .stage-btn.active {
+      background: rgba(212, 175, 55, .14); border-color: rgba(212, 175, 55, .45);
+      color: var(--accent);
+    }
+    .stage-num {
+      width: 20px; height: 20px; border-radius: 50%;
+      background: var(--panel-2); display: grid; place-items: center; font-size: 11px;
+    }
+    .stage-btn.active .stage-num { background: var(--accent); color: #111; }
+    main.center {
+      position: relative; background: #0a0c10; display: flex; flex-direction: column;
+      min-width: 0; min-height: 0; overflow: hidden;
+    }
+    .canvas-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 10px; background: #10141d; border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .viewport {
+      position: relative; flex: 1; overflow: auto; display: grid; place-items: center;
+      padding: 12px;
+      background-image:
+        linear-gradient(45deg, #11151f 25%, transparent 25%),
+        linear-gradient(-45deg, #11151f 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #11151f 75%),
+        linear-gradient(-45deg, transparent 75%, #11151f 75%);
+      background-size: 20px 20px;
+      background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+    }
+    #mainCanvas {
+      background: #171b24; border: 1px solid var(--border);
+      border-radius: 6px; box-shadow: 0 16px 40px rgba(0,0,0,.5);
+      max-width: 100%; height: auto; touch-action: none;
+    }
+    aside.props {
+      background: var(--panel); border-right: 1px solid var(--border);
+      padding: 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+    }
+    .card {
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 9px; display: flex; flex-direction: column; gap: 7px;
+    }
+    .card h4 { margin: 0; font-size: 12px; color: var(--accent); display: flex; justify-content: space-between; align-items: center; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; }
+    .unit-wrap { position: relative; }
+    .unit-wrap input { padding-left: 30px; }
+    .unit-wrap span {
+      position: absolute; left: 7px; top: 50%; transform: translateY(-50%);
+      color: var(--muted); font-size: 10px; pointer-events: none;
+    }
+    .list { display: flex; flex-direction: column; gap: 4px; max-height: 170px; overflow-y: auto; }
+    .item {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 5px 7px; border-radius: 6px; background: #10141d; border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .item.active { border-color: var(--accent); background: rgba(212,175,55,.08); }
+    .item.error { border-color: var(--danger); background: rgba(229,83,83,.12); }
+    .swatch { width: 16px; height: 16px; border-radius: 4px; border: 1px solid rgba(255,255,255,.25); flex: 0 0 auto; }
+    .pill { font-size: 10px; padding: 1px 6px; border-radius: 99px; background: #232b3d; color: var(--muted); }
+    .note { font-size: 11px; color: var(--muted); background: #10141d; border: 1px solid var(--border); padding: 6px; border-radius: 6px; line-height: 1.5; }
+    .note.warn { border-color: var(--danger); color: #ffb3b3; }
+    .thumb-box { display: flex; align-items: center; gap: 8px; background: #10141d; padding: 6px; border-radius: 6px; border: 1px solid var(--border); }
+    .thumb-box img { width: 48px; height: 32px; object-fit: cover; border-radius: 4px; border: 1px solid #333; }
+    .toast {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      background: #1b2232; border: 1px solid var(--accent); color: var(--text);
+      padding: 8px 14px; border-radius: 8px; font-size: 12px; z-index: 9999;
+      box-shadow: 0 10px 28px rgba(0,0,0,.6); display: none; max-width: 90vw;
+    }
+    .toast.err { border-color: var(--danger); color: #ffb3b3; }
+    .book-view {
+      width: 100%; height: 100%; overflow-y: auto; display: none;
+      padding: 16px; background: #0e1118;
+    }
+    .book-page {
+      background: #fff; color: #111; max-width: 790px; min-height: 520px;
+      margin: 0 auto 18px; padding: 28px; border-radius: 8px;
+      box-shadow: 0 12px 32px rgba(0,0,0,.5); page-break-after: always;
+    }
+    .book-page h2 { margin-top: 0; color: #1d2433; border-bottom: 2px solid #d4af37; padding-bottom: 6px; }
+    .book-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    .book-card { border: 1px solid #d6dbe6; border-radius: 6px; padding: 8px; text-align: center; }
+    .book-card img { width: 100%; height: 140px; object-fit: cover; border-radius: 4px; background: #f3f4f6; }
+    .scale-bar {
+      margin-top: 12px; display: inline-flex; align-items: center; gap: 6px;
+      font-size: 11px; color: #333;
+    }
+    .scale-bar i { display: inline-block; width: 10cm; max-width: 220px; height: 6px; background: #111; }
+    /* Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,.72); z-index: 9000;
+      display: none; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--panel); border: 1px solid var(--accent); border-radius: 12px;
+      width: min(680px, 96vw); max-height: 92vh; overflow-y: auto; padding: 16px;
+      display: flex; flex-direction: column; gap: 12px; box-shadow: 0 24px 60px rgba(0,0,0,.7);
+    }
+    .modal h3 { margin: 0; color: var(--accent); font-size: 15px; display: flex; justify-content: space-between; align-items: center; }
+    .modal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .modal canvas { width: 100%; height: auto; border: 1px solid var(--border); border-radius: 6px; background: #0a0c10; }
+    .drawer-toggle { display: none; }
+    @media (max-width: 960px) {
+      .workspace { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+      nav.stages {
+        flex-direction: row; overflow-x: auto; border-left: none; border-bottom: 1px solid var(--border);
+        padding: 6px;
+      }
+      .stage-btn { white-space: nowrap; padding: 6px 8px; }
+      aside.props {
+        position: fixed; left: 0; right: 0; bottom: 0; max-height: 62vh;
+        border-right: none; border-top: 2px solid var(--accent);
+        z-index: 500; transform: translateY(100%); transition: transform .22s ease;
+      }
+      aside.props.open { transform: translateY(0); }
+      .drawer-toggle { display: inline-flex; }
+      .modal-grid { grid-template-columns: 1fr; }
+    }
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
+@media print {
+  html, body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #fff !important;
+    color: #111 !important;
+  }
+  header, nav.stages, .canvas-bar, aside.props, .toast, #mainCanvas, .modal-backdrop {
+    display: none !important;
+  }
+  .app, .workspace, main.center, .viewport, .book-view {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+    transform: none !important;
+  }
+  .book-page {
+    box-shadow: none !important;
+    margin: 0 !important;
+    padding: 16mm !important;
+    border-radius: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    min-height: 0 !important;
+    height: auto !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    page-break-after: always !important;
+    break-after: page !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .book-page:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+  .book-page img {
+    max-width: 100% !important;
+    max-height: 170mm !important;
+    height: auto !important;
+    object-fit: contain !important;
+  }
+}
+  </style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <div class="brand-badge">س</div>
+      <div>
+        <div>استوديو السجاد والموكيت <span style="font-size:11px;color:var(--accent)">v2.1</span></div>
+        <div class="status" id="saveStatus">محلي — جاهز للعمل دون اتصال</div>
+      </div>
+    </div>
+    <div class="toolbar">
+      <button id="btnNewProject">مشروع جديد</button>
+      <button class="primary" id="btnUploadDesign">رفع تصميم</button>
+      <button id="btnUndo" title="تراجع (Ctrl+Z)">تراجع</button>
+      <button id="btnRedo" title="إعادة (Ctrl+Y)">إعادة</button>
+      <button id="btnExportProject">تصدير نسخة المشروع</button>
+      <button id="btnImportProject">استيراد مشروع</button>
+      <button class="teal" id="btnExportFloorPulse">حزمة FloorPulse</button>
+      <button class="drawer-toggle" id="btnDrawer">الخصائص</button>
+      <input type="file" id="hiddenFile" accept="image/png,image/jpeg,image/webp" hidden />
+      <input type="file" id="hiddenJson" accept="application/json,.json" hidden />
+    </div>
+  </header>
+
+  <div class="workspace">
+    <nav class="stages" id="stageNav">
+      <button class="stage-btn active" data-stage="source"><span class="stage-num">١</span>المشروع والمصدر</button>
+      <button class="stage-btn" data-stage="colors"><span class="stage-num">٢</span>الألوان والخيوط</button>
+      <button class="stage-btn" data-stage="roll"><span class="stage-num">٣</span>الرول والتكرار</button>
+      <button class="stage-btn" data-stage="gallery"><span class="stage-num">٤</span>معرض الرولات</button>
+      <button class="stage-btn" data-stage="room"><span class="stage-num">٥</span>الغرفة والقاعة</button>
+      <button class="stage-btn" data-stage="catalog"><span class="stage-num">٦</span>الكتالوج والبورد</button>
+    </nav>
+
+    <main class="center">
+      <div class="canvas-bar">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span id="stageHint" style="color:var(--muted);font-size:12px">المصدر والقص وتصحيح المنظور</span>
+          <label style="display:flex;align-items:center;gap:4px;margin:0;color:var(--accent)">
+            <input type="checkbox" id="chkNeutralLight" /> معاينة محايدة
+          </label>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center">
+          <button id="btnZoomOut">−</button>
+          <span id="zoomLabel" style="min-width:44px;text-align:center">100%</span>
+          <button id="btnZoomIn">+</button>
+          <button id="btnZoomReset">ملاءمة</button>
+          <button class="teal" id="btnQuickExport">تصدير صورة الخامة</button>
+        </div>
+      </div>
+      <div class="viewport" id="viewport">
+        <canvas id="mainCanvas" width="960" height="600"></canvas>
+        <div class="book-view" id="bookView"></div>
+      </div>
+    </main>
+
+    <aside class="props" id="propsPanel"></aside>
+  </div>
+</div>
+
+<!-- Sample Crop / Add-to-Catalog Modal -->
+<div class="modal-backdrop" id="sampleModal">
+  <div class="modal">
+    <h3><span id="sampleModalTitle">أخذ عينة من الرول</span><button id="sampleModalClose">إغلاق ×</button></h3>
+    <div class="modal-grid">
+      <div>
+        <label>معاينة مسطحة (اسحب أو عدّل الإحداثيات بالسنتيمتر)</label>
+        <canvas id="sampleSourceCanvas" width="320" height="320"></canvas>
+        <div style="margin-top:6px">
+          <label>المصغرة النهائية للقصاصة</label>
+          <canvas id="samplePreviewCanvas" width="180" height="180" style="max-width:180px"></canvas>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div id="sampleCropInputs">
+          <div class="row">
+            <div class="unit-wrap"><label>uCm (عرض الخامة)</label><input type="number" id="smU" value="10" /><span>سم</span></div>
+            <div class="unit-wrap"><label>vCm (طول الخامة)</label><input type="number" id="smV" value="120" /><span>سم</span></div>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <div class="unit-wrap"><label>عرض العينة</label><input type="number" id="smW" value="40" /><span>سم</span></div>
+            <div class="unit-wrap"><label>ارتفاع العينة</label><input type="number" id="smH" value="40" /><span>سم</span></div>
+          </div>
+        </div>
+        <div id="sampleSourceModeWrap" style="display:none">
+          <label>نوع المصدر</label>
+          <select id="smSourceMode">
+            <option value="design-full">عرض التصميم كاملًا</option>
+            <option value="roll-crop">قصاصة من الخامة</option>
+          </select>
+        </div>
+        <div class="row-3">
+          <div><label>كود التصميم</label><input id="smDesCode" readonly /></div>
+          <div><label>كود التوليفة</label><input id="smCwCode" readonly /></div>
+          <div><label>كود العينة</label><input id="smCode" /></div>
+        </div>
+        <div>
+          <label>الوجهة</label>
+          <select id="smDest">
+            <option value="both">إضافة إلى الاثنين (البورد والكتاب)</option>
+            <option value="board">إضافة إلى البورد فقط</option>
+            <option value="book">إضافة إلى الكتاب فقط</option>
+          </select>
+        </div>
+        <div id="smPageWrap">
+          <label>صفحة الكتاب المستهدفة</label>
+          <select id="smTargetPage"></select>
+        </div>
+        <div class="note" id="smValidationNote">جاهز للإضافة — سيتم تثبيت لقطة المظهر (Snapshot) بحيث لا تتأثر العينة بتعديل الرول لاحقًا.</div>
+        <button class="primary" id="smConfirmBtn">اعتماد وإضافة للكتالوج</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Refresh Sample Confirmation Modal -->
+<div class="modal-backdrop" id="refreshModal">
+  <div class="modal">
+    <h3><span>تحديث العينة من المصدر</span><button id="refreshModalClose">إلغاء ×</button></h3>
+    <div class="modal-grid">
+      <div><label>المظهر المثبّت الحالي</label><canvas id="rfOldCanvas" width="220" height="220"></canvas></div>
+      <div><label>المظهر الجديد من المصدر</label><canvas id="rfNewCanvas" width="220" height="220"></canvas></div>
+    </div>
+    <div class="note" id="rfInfo"></div>
+    <div class="row">
+      <button class="primary" id="rfConfirmBtn">تأكيد التحديث في البورد والكتاب</button>
+      <button id="rfCancelBtn">إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  const PROJECT_FORMAT_VERSION = '2.1';
+  const uid = (p = 'id') => `${p}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const posMod = (n, m) => ((n % m) + m) % m;
+  const hexToRgb = hex => {
+    const h = (hex || '#000000').replace('#', '');
+    const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  const rgbToHex = (r, g, b) => '#' + [r, g, b].map(x => clamp(Math.round(x), 0, 255).toString(16).padStart(2, '0')).join('');
+  const colorDist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+  function paintRegion(input, coverage, locked, rgb) {
+    const out = new ImageData(new Uint8ClampedArray(input.data), input.width, input.height);
+    if (coverage.length !== input.width * input.height) throw Error('أبعاد القناع غير متطابقة');
+    for (let p = 0; p < coverage.length; p++) {
+      const i = 4 * p;
+      if (!coverage[p] || locked?.[p] || !input.data[i + 3]) continue;
+      const weight = coverage[p] / 255;
+      for (let c = 0; c < 3; c++)
+        out.data[i + c] = Math.round(input.data[i + c] * (1 - weight) + rgb[c] * weight);
+    }
+    return out;
+  }
+
+  function fillRollZone(ctx, tile, zone, repeatW, repeatH, offsetX, offsetY) {
+    if (!(repeatW > 0 && repeatH > 0 && tile.width && tile.height)) throw Error('راجع مقاس الوحدة');
+    const pattern = ctx.createPattern(tile, 'repeat');
+    if (!pattern) throw Error('الخامة غير جاهزة');
+    pattern.setTransform(new DOMMatrix().translate(offsetX, offsetY)
+      .scale(repeatW / tile.width, repeatH / tile.height));
+    ctx.save();
+    ctx.fillStyle = pattern;
+    ctx.fillRect(zone.x, zone.y, zone.w, zone.h);
+    ctx.restore();
+  }
+
+  function surfacePointOnCylinder(x01, y01, roll) {
+    const x = Math.max(-1, Math.min(1, 2 * x01 - 1));
+    const theta = Math.asin(x);
+    const radiusCm = (roll.diameterCm || 40) / 2;
+    const angleRad = ((roll.rotationDeg || 0) * Math.PI) / 180;
+    const sign = roll.windingSign === -1 ? -1 : 1;
+    const originV = roll.surfaceOriginVCm ?? roll.seamCm ?? 0;
+    const widthCm = roll.fabricWidthCm ?? roll.heightCm ?? 400;
+    return {
+      uCm: y01 * widthCm,
+      vCm: originV + sign * radiusCm * (angleRad + theta),
+      frontNormal: Math.cos(theta)
+    };
+  }
+
+  function homographyRows(x, y, u, v) {
+    return [
+      [x, y, 1, 0, 0, 0, -u * x, -u * y, u],
+      [0, 0, 0, x, y, 1, -v * x, -v * y, v]
+    ];
+  }
+  function solveHomography(srcPts, dstPts) {
+    const A = [];
+    for (let i = 0; i < 4; i++) {
+      const rows = homographyRows(srcPts[i].x, srcPts[i].y, dstPts[i].x, dstPts[i].y);
+      A.push(rows[0], rows[1]);
+    }
+    const n = 8;
+    for (let i = 0; i < n; i++) {
+      let maxRow = i;
+      for (let k = i + 1; k < n; k++) if (Math.abs(A[k][i]) > Math.abs(A[maxRow][i])) maxRow = k;
+      if (Math.abs(A[maxRow][i]) < 1e-9) return null;
+      [A[i], A[maxRow]] = [A[maxRow], A[i]];
+      const div = A[i][i];
+      for (let j = i; j <= n; j++) A[i][j] /= div;
+      for (let k = 0; k < n; k++) {
+        if (k === i) continue;
+        const f = A[k][i];
+        for (let j = i; j <= n; j++) A[k][j] -= f * A[i][j];
+      }
+    }
+    return A.map(r => r[n]);
+  }
+  function projectPoint(h, x, y) {
+    const w = h[6] * x + h[7] * y + 1;
+    if (Math.abs(w) < 1e-9) return null;
+    return [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w];
+  }
+
+  async function renderExport(width, height, drawScene, mime = 'image/png') {
+    const canvas = document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (mime === 'image/jpeg') { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, width, height); }
+    await document.fonts.ready;
+    await drawScene(ctx, width, height);
+    return new Promise((resolve, reject) => canvas.toBlob(
+      blob => blob ? resolve(blob) : reject(Error('تعذر إنشاء الصورة')), mime, 0.94));
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  function toast(msg, isErr = false) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.className = 'toast' + (isErr ? ' err' : '');
+    el.style.display = 'block';
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.style.display = 'none', 5000);
+  }
+
+  function polygonArea(pts) {
+    let a = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const j = (i + 1) % pts.length;
+      a += pts[i].x * pts[j].y - pts[j].x * pts[i].y;
+    }
+    return Math.abs(a) / 2;
+  }
+  function isQuadConvex(pts) {
+    let sign = 0;
+    for (let i = 0; i < 4; i++) {
+      const p0 = pts[i], p1 = pts[(i + 1) % 4], p2 = pts[(i + 2) % 4];
+      const cross = (p1.x - p0.x) * (p2.y - p1.y) - (p1.y - p0.y) * (p2.x - p1.x);
+      if (Math.abs(cross) < 1e-4) return false;
+      const s = Math.sign(cross);
+      if (sign === 0) sign = s;
+      else if (s !== sign) return false;
+    }
+    return true;
+  }
+
+  /* =========================================================
+     Storage: Atomic IndexedDB Transaction with Pointer Record
+     ========================================================= */
+  const DB_NAME = 'CarpetStudioDB_v2';
+  const STORE = 'projects';
+  let saveTimer = null;
+  let saveEpoch = 0;
+  let pendingAutoSave = Promise.resolve();
+  let importing = false;
+
+  function openDB() {
+    return new Promise((res, rej) => {
+      if (!('indexedDB' in window)) return rej(Error('IndexedDB غير متوفر'));
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+  }
+
+  async function saveToDB(project, slotKey = 'active', activate = true) {
+    const db = await openDB();
+    await new Promise((res, rej) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      const store = tx.objectStore(STORE);
+      store.put(project, slotKey);
+      if (activate) {
+        store.put({ activeKey: slotKey, updatedAt: new Date().toISOString() }, '__pointer__');
+        store.delete('pending-import');
+      }
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error || Error('فشل حفظ المعاملة'));
+      tx.onabort = () => rej(tx.error || Error('أُلغيت معاملة التخزين'));
+    });
+    db.close();
+    if (!activate) return;
+    const t = new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' });
+    document.getElementById('saveStatus').textContent = `آخر حفظ محلي: ${t}`;
+  }
+
+  async function loadFromDB() {
+    try {
+      const db = await openDB();
+      return await new Promise((res, rej) => {
+        const tx = db.transaction(STORE, 'readonly');
+        const store = tx.objectStore(STORE);
+        const ptrReq = store.get('__pointer__');
+        ptrReq.onsuccess = () => {
+          const key = ptrReq.result?.activeKey || 'active';
+          const req = store.get(key);
+          req.onsuccess = () => res(req.result || null);
+          req.onerror = () => rej(req.error);
+        };
+        ptrReq.onerror = () => rej(ptrReq.error);
+      });
+    } catch { return null; }
+  }
+
+  function scheduleSave() {
+    const myEpoch = ++saveEpoch;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      if (myEpoch !== saveEpoch) return;
+      pendingAutoSave = pendingAutoSave.then(() => myEpoch === saveEpoch && saveToDB(state)).catch(() => {
+        document.getElementById('saveStatus').textContent = 'الحفظ التلقائي غير متاح — استخدم التصدير اليدوي';
+      });
+    }, 450);
+  }
+
+  /* =========================================================
+     Sample Asymmetric 2:1 Test Motif
+     ========================================================= */
+  function generateSampleDesignDataUrl(w = 640, h = 320) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#1b314c'; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#b98b34'; ctx.fillRect(0, 0, w, 16); ctx.fillRect(0, h - 16, w, 16);
+    ctx.fillStyle = '#254368';
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(w * 0.55, 0); ctx.lineTo(w * 0.25, h); ctx.lineTo(0, h); ctx.closePath(); ctx.fill();
+    const cx = w * 0.36, cy = h * 0.52, r = 56;
+    ctx.fillStyle = '#d4af37';
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.ellipse(cx + Math.cos(a) * r * 0.72, cy + Math.sin(a) * r * 0.72, r * 0.44, r * 0.26, a, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#8a3444'; ctx.beginPath(); ctx.arc(cx, cy, r * 0.34, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#22c5a6';
+    ctx.beginPath(); ctx.moveTo(w * 0.75, h * 0.28); ctx.lineTo(w * 0.84, h * 0.48); ctx.lineTo(w * 0.66, h * 0.48); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#e6dcc5'; ctx.fillRect(w - 42, 24, 24, 24);
+    ctx.fillStyle = '#111'; ctx.font = 'bold 14px sans-serif'; ctx.fillText('A', w - 35, 41);
+    return c.toDataURL('image/png');
+  }
+
+  /* =========================================================
+     State & Unified Appearance Resolver
+     ========================================================= */
+  let state = null;
+  let undoStack = [];
+  let redoStack = [];
+  const imageCache = new Map();
+  const tileCache = new Map();
+  let maskOverlayVisible = true;
+  let maskBrushMode = 'add';
+  let brushRadius = 18;
+  let activeMaskId = null;
+  let activeRollZoneId = null;
+  let viewZoom = 1;
+  let currentStage = 'source';
+  let neutralLight = false;
+  let roomCompareAB = false;
+  let catalogViewMode = 'board';
+  let selectedGalleryRollId = null;
+  let selectedSwatchId = null;
+  let pendingRepeatChoice = null;
+
+  function resolveDesignAndColorway(project, designId, colorwayId) {
+    const design = project.designs.find(d => d.id === designId);
+    if (!design) return { ok: false, reason: `التصميم (${designId || 'فارغ'}) مفقود` };
+    const colorway = design.colorways.find(c => c.id === colorwayId);
+    if (!colorway) return { ok: false, reason: `التوليفة (${colorwayId || 'فارغ'}) لا تنتمي إلى التصميم "${design.name}"`, design };
+    return { ok: true, design, colorway };
+  }
+
+  /**
+   * Single source of truth for resolving any gallery roll's appearance.
+   * Keeps shared roll dimensions/borders independent of per-roll zone overrides.
+   */
+  function resolveRollAppearance(project, galleryRollId) {
+    const baseRoll = project.roll;
+    const gRoll = project.gallery?.rolls?.find(r => r.id === galleryRollId) || null;
+    const overrides = gRoll?.zoneOverrides || {};
+
+    const zones = [...baseRoll.zones]
+      .sort((a, b) => (a.layer || 0) - (b.layer || 0))
+      .map(z => {
+        const ov = overrides[z.id];
+        const effDesignId = ov?.designId || z.designId;
+        const effColorwayId = ov?.colorwayId || z.colorwayId;
+        const ref = resolveDesignAndColorway(project, effDesignId, effColorwayId);
+        return {
+          ...z,
+          designId: effDesignId,
+          colorwayId: effColorwayId,
+          design: ref.ok ? ref.design : null,
+          colorway: ref.ok ? ref.colorway : null,
+          ok: ref.ok,
+          reason: ref.ok ? null : ref.reason,
+          colorwayVersion: ref.ok ? (ref.colorway.version || 1) : 0,
+          hasOverride: !!ov
+        };
+      });
+
+    // Primary target zone for display badge
+    const targetZoneId = gRoll?.targetZoneId || zones.find(z => z.name.includes('وسط'))?.id || zones[0]?.id;
+    const primaryZone = zones.find(z => z.id === targetZoneId) || zones[0] || null;
+    const keySig = zones.map(z => `${z.id}:${z.designId}:${z.colorwayId}@v${z.colorwayVersion}:${z.repeatWCm}x${z.repeatHCm}:${z.offsetX || 0},${z.offsetY || 0}`).join('|');
+
+    return {
+      galleryRoll: gRoll,
+      widthCm: gRoll?.fabricWidthCm || baseRoll.widthCm,
+      lengthCm: baseRoll.lengthCm,
+      zones,
+      primaryZone,
+      targetZoneId,
+      signature: keySig
+    };
+  }
+
+  function makeDefaultProject() {
+    const dId = uid('des');
+    const c1 = uid('col'), c2 = uid('col'), c3 = uid('col');
+    const zMid = uid('z'), zRight = uid('z'), zLeft = uid('z');
+    const r1 = uid('r'), r2 = uid('r'), r3 = uid('r');
+    const sampleUrl = generateSampleDesignDataUrl();
+    return {
+      version: PROJECT_FORMAT_VERSION,
+      collectionName: 'مجموعة الخزامى 2026',
+      createdAt: new Date().toISOString(),
+      yarns: [
+        { id: uid('y'), code: 'Y-101', name: 'كحلي ملكي', color: '#1b314c' },
+        { id: uid('y'), code: 'Y-204', name: 'ذهبي معتق', color: '#d4af37' },
+        { id: uid('y'), code: 'Y-309', name: 'زمردي داكن', color: '#1f5a4c' },
+        { id: uid('y'), code: 'Y-412', name: 'خمري ناعم', color: '#8a3444' },
+        { id: uid('y'), code: 'Y-501', name: 'عاجي دافئ', color: '#e6dcc5' }
+      ],
+      designs: [{
+        id: dId, name: 'نقشة الخزامى 2:1', code: 'KH-2026-01', type: 'repeat',
+        srcDataUrl: sampleUrl, naturalW: 640, naturalH: 320,
+        widthCm: 80, heightCm: 40, estimatedSize: false, pileDir: 'up',
+        crop: { x: 0, y: 0, w: 640, h: 320 }, rotationDeg: 0,
+        perspectivePts: [{ x: 0, y: 0 }, { x: 640, y: 0 }, { x: 640, y: 320 }, { x: 0, y: 320 }],
+        renderMode: 'flat', weaveStrength: 0.35, masks: [],
+        colorways: [
+          { id: c1, name: 'الأصلي الملكي', code: 'CW-01', assignments: {}, version: 1 },
+          { id: c2, name: 'زمردي وذهبي', code: 'CW-02', assignments: {}, version: 1 },
+          { id: c3, name: 'عاجي وخمري', code: 'CW-03', assignments: {}, version: 1 }
+        ],
+        activeColorwayId: c1
+      }],
+      activeDesignId: dId,
+      roll: {
+        widthCm: 400, lengthCm: 2500,
+        zones: [
+          { id: zMid, name: 'وسط الرول', x: 20, y: 0, w: 360, h: 2500, designId: dId, colorwayId: c1, repeatWCm: 80, repeatHCm: 40, rotDeg: 0, offsetX: 0, offsetY: 0, anchor: 'zone', layer: 1 },
+          { id: zRight, name: 'حاشية يمنى', x: 0, y: 0, w: 20, h: 2500, designId: dId, colorwayId: c2, repeatWCm: 40, repeatHCm: 40, rotDeg: 0, offsetX: 0, offsetY: 0, anchor: 'zone', layer: 2 },
+          { id: zLeft, name: 'حاشية يسرة', x: 380, y: 0, w: 20, h: 2500, designId: dId, colorwayId: c3, repeatWCm: 40, repeatHCm: 40, rotDeg: 0, offsetX: 0, offsetY: 0, anchor: 'zone', layer: 2 }
+        ]
+      },
+      gallery: {
+        template: 'neutral', decorCount: 2, distance: 1.0, compareLocked: true,
+        rolls: [
+          { id: r1, name: 'رول ١', source: 'roll', targetZoneId: zMid, zoneOverrides: { [zMid]: { designId: dId, colorwayId: c1 } }, diameterCm: 40, fabricWidthCm: 400, wrapDir: 'length', rotationDeg: 0, surfaceOriginVCm: 120, windingSign: 1 },
+          { id: r2, name: 'رول ٢', source: 'roll', targetZoneId: zMid, zoneOverrides: { [zMid]: { designId: dId, colorwayId: c2 } }, diameterCm: 40, fabricWidthCm: 400, wrapDir: 'length', rotationDeg: 0, surfaceOriginVCm: 120, windingSign: 1 },
+          { id: r3, name: 'رول ٣', source: 'roll', targetZoneId: zMid, zoneOverrides: { [zMid]: { designId: dId, colorwayId: c3 } }, diameterCm: 40, fabricWidthCm: 400, wrapDir: 'length', rotationDeg: 0, surfaceOriginVCm: 120, windingSign: 1 }
+        ]
+      },
+      room: {
+        bgDataUrl: null, widthCm: 600, depthCm: 400,
+        corners: [{ x: 200, y: 300 }, { x: 760, y: 300 }, { x: 920, y: 560 }, { x: 40, y: 560 }],
+        shadowStrength: 0.3,
+        floorMode: 'roll',
+        layoutDir: 0,
+        rollCutUCm: 0, rollCutVCm: 0,
+        hallMode: false,
+        pieceWCm: 300, pieceHCm: 200, pieceXCm: 150, pieceYCm: 100,
+        gapCm: 0, obstacleOn: false, obstacle: { x: 0, y: 0, w: 400, h: 300 },
+        compareColorwayId: c2
+      },
+      catalog: {
+        title: 'كتالوج مجموعة الخزامى', boardW: 60, boardH: 90, boardMode: 'real',
+        swatches: [],
+        pages: [
+          { id: uid('pg'), type: 'cover', title: 'كتالوج مجموعة الخزامى 2026' },
+          { id: uid('pg'), type: 'toc', title: 'فهرس المنتجات' }
+        ]
+      }
+    };
+  }
+
+  function pushUndo() {
+    undoStack.push(JSON.stringify(state));
+    if (undoStack.length > 25) undoStack.shift();
+    redoStack = [];
+    scheduleSave();
+  }
+  function getActiveDesign(proj = state) { return proj.designs.find(d => d.id === proj.activeDesignId) || proj.designs[0]; }
+  function getColorway(d, id) { return d.colorways.find(c => c.id === id) || d.colorways[0]; }
+  function invalidateCaches() { tileCache.clear(); }
+
+  /* =========================================================
+     Image Loading, Masking & Unified Texture / Roll Surface
+     ========================================================= */
+  function loadImage(dataUrl) {
+    if (!dataUrl) return Promise.resolve(null);
+    if (imageCache.has(dataUrl)) return Promise.resolve(imageCache.get(dataUrl));
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => { imageCache.set(dataUrl, img); resolve(img); };
+      img.onerror = () => reject(Error('تعذر فك ترميز الصورة'));
+      img.src = dataUrl;
+    });
+  }
+  function encodeMask(u8) {
+    let s = ''; for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]); return btoa(s);
+  }
+  function decodeMask(b64, len) {
+    if (!b64) return new Uint8Array(len);
+    const s = atob(b64); const u = new Uint8Array(len);
+    for (let i = 0; i < Math.min(len, s.length); i++) u[i] = s.charCodeAt(i);
+    return u;
+  }
+
+  async function extractPalette(design, k = 4) {
+    const img = await loadImage(design.srcDataUrl);
+    if (!img) return [];
+    const c = document.createElement('canvas'); c.width = 96; c.height = Math.max(1, Math.round(96 * (img.height / img.width)));
+    const cx = c.getContext('2d'); cx.drawImage(img, 0, 0, c.width, c.height);
+    const data = cx.getImageData(0, 0, c.width, c.height).data;
+    const pixels = [];
+    for (let i = 0; i < data.length; i += 4) if (data[i + 3] >= 128) pixels.push([data[i], data[i + 1], data[i + 2]]);
+    if (!pixels.length) return [];
+    let centers = Array.from({ length: k }, (_, i) => pixels[Math.floor((i * pixels.length) / k)].slice());
+    for (let it = 0; it < 6; it++) {
+      const sums = Array.from({ length: k }, () => [0, 0, 0, 0]);
+      for (const p of pixels) {
+        let best = 0, bd = 1e9;
+        for (let i = 0; i < k; i++) { const d = colorDist(p, centers[i]); if (d < bd) { bd = d; best = i; } }
+        sums[best][0] += p[0]; sums[best][1] += p[1]; sums[best][2] += p[2]; sums[best][3]++;
+      }
+      for (let i = 0; i < k; i++) if (sums[i][3] > 0) centers[i] = [sums[i][0] / sums[i][3], sums[i][1] / sums[i][3], sums[i][2] / sums[i][3]];
+    }
+    return centers.map(c => rgbToHex(c[0], c[1], c[2]));
+  }
+
+  async function buildAutoMasks(design, k = 4) {
+    const img = await loadImage(design.srcDataUrl);
+    if (!img) return;
+    const w = Math.max(1, Math.round(design.crop.w || img.width));
+    const h = Math.max(1, Math.round(design.crop.h || img.height));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const cx = c.getContext('2d'); cx.drawImage(img, design.crop.x, design.crop.y, w, h, 0, 0, w, h);
+    const id = cx.getImageData(0, 0, w, h).data;
+    const pal = await extractPalette(design, k);
+    const pRgb = pal.map(hexToRgb);
+    const masks = pRgb.map((rgb, i) => ({
+      id: uid('m'), name: i === 0 ? 'الخلفية' : i === 1 ? 'الزخرفة' : `منطقة ${i + 1}`,
+      color: pal[i], locked: false, w, h, cov: new Uint8Array(w * h)
+    }));
+    for (let p = 0; p < w * h; p++) {
+      const i = p * 4; if (id[i + 3] < 10) continue;
+      let best = 0, bd = 1e9;
+      for (let m = 0; m < pRgb.length; m++) {
+        const d = Math.hypot(id[i] - pRgb[m][0], id[i + 1] - pRgb[m][1], id[i + 2] - pRgb[m][2]);
+        if (d < bd) { bd = d; best = m; }
+      }
+      masks[best].cov[p] = 255;
+    }
+    design.masks = masks.map(m => {
+      let cnt = 0; for (let i = 0; i < m.cov.length; i++) if (m.cov[i] > 127) cnt++;
+      return { id: m.id, name: m.name, color: m.color, locked: m.locked, w: m.w, h: m.h, areaPct: ((cnt / Math.max(1, w * h)) * 100).toFixed(1), data: encodeMask(m.cov) };
+    });
+    activeMaskId = design.masks[0]?.id || null;
+    design.colorways.forEach((cw, ci) => design.masks.forEach((m, mi) => {
+      if (!cw.assignments[m.id]) cw.assignments[m.id] = state.yarns[(mi + ci) % state.yarns.length].color;
+    }));
+    invalidateCaches();
+  }
+
+  async function renderTextureCanvas(design, colorwayId, opts = {}) {
+    const cache = opts.cache || tileCache;
+    const cw = getColorway(design, colorwayId);
+    const assignSig = Object.entries(cw.assignments || {}).sort().map(([k, v]) => `${k}=${v}`).join(',');
+    const scope = opts.cacheScope || 'active';
+    const key = `${scope}:${design.id}_${cw.id}_v${cw.version || 1}_${assignSig}_${design.renderMode}_${design.weaveStrength}_${design.rotationDeg}_${design.crop.x}_${design.crop.y}_${design.crop.w}_${design.crop.h}`;
+    if (!opts.fresh && cache.has(key)) return cache.get(key);
+    const img = await loadImage(design.srcDataUrl);
+    if (!img) return null;
+    const w = Math.max(1, Math.round(design.crop.w || img.width));
+    const h = Math.max(1, Math.round(design.crop.h || img.height));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const cx = c.getContext('2d');
+    cx.drawImage(img, design.crop.x, design.crop.y, w, h, 0, 0, w, h);
+    let data = cx.getImageData(0, 0, w, h);
+
+    const lockedCombined = new Uint8Array(w * h);
+    for (const m of design.masks) {
+      if (m.w !== w || m.h !== h) continue;
+      if (m.locked) {
+        const cov = decodeMask(m.data, w * h);
+        for (let i = 0; i < cov.length; i++) if (cov[i] > 127) lockedCombined[i] = 1;
+      }
+    }
+    for (const m of design.masks) {
+      if (m.w !== w || m.h !== h || m.locked) continue;
+      const targetHex = cw.assignments[m.id];
+      if (!targetHex) continue;
+      const cov = decodeMask(m.data, w * h);
+      data = paintRegion(data, cov, lockedCombined, hexToRgb(targetHex));
+    }
+    if (design.renderMode === 'weave') {
+      const s = clamp(design.weaveStrength ?? 0.35, 0, 1);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const n = ((Math.sin(x * 1.9) * Math.cos(y * 1.9)) * 0.5 + ((x + y) % 2 === 0 ? 0.25 : -0.25)) * 28 * s;
+        data.data[i] = clamp(data.data[i] + n, 0, 255);
+        data.data[i + 1] = clamp(data.data[i + 1] + n, 0, 255);
+        data.data[i + 2] = clamp(data.data[i + 2] + n, 0, 255);
+      }
+    }
+    cx.putImageData(data, 0, 0);
+    let out = c;
+    if (design.rotationDeg) {
+      out = document.createElement('canvas');
+      const swap = (design.rotationDeg % 180) !== 0;
+      out.width = swap ? h : w; out.height = swap ? w : h;
+      const oc = out.getContext('2d');
+      oc.translate(out.width / 2, out.height / 2);
+      oc.rotate((design.rotationDeg * Math.PI) / 180);
+      oc.drawImage(c, -w / 2, -h / 2);
+    }
+    cache.set(key, out);
+    return out;
+  }
+
+  async function renderRollRegion(rollOrResolved, rectCm, targetPx, options = {}) {
+    const project = options.project || state;
+    const out = document.createElement('canvas');
+    out.width = Math.max(1, Math.round(targetPx.w));
+    out.height = Math.max(1, Math.round(targetPx.h));
+    const c = out.getContext('2d');
+    c.fillStyle = '#181c24';
+    c.fillRect(0, 0, out.width, out.height);
+    const sx = out.width / Math.max(1, rectCm.w);
+    const sy = out.height / Math.max(1, rectCm.h);
+    c.save();
+    c.scale(sx, sy);
+    c.translate(-rectCm.u, -rectCm.v);
+
+    const zones = [...rollOrResolved.zones].sort((a, b) => (a.layer || 0) - (b.layer || 0));
+    for (const z of zones) {
+      if (z.x + z.w <= rectCm.u || z.x >= rectCm.u + rectCm.w || z.y + z.h <= rectCm.v || z.y >= rectCm.v + rectCm.h) continue;
+      const ref = resolveDesignAndColorway(project, z.designId, z.colorwayId);
+      if (!ref.ok) {
+        c.fillStyle = 'rgba(229,83,83,0.45)';
+        c.fillRect(z.x, z.y, z.w, z.h);
+        continue;
+      }
+      const tile = await renderTextureCanvas(ref.design, ref.colorway.id, options);
+      if (!tile) continue;
+      if (ref.design.type === 'rug') {
+        c.drawImage(tile, z.x, z.y, z.w, z.h);
+      } else {
+        const swap = ((z.rotDeg || 0) % 180) !== 0;
+        const repW = swap ? z.repeatHCm : z.repeatWCm;
+        const repH = swap ? z.repeatWCm : z.repeatHCm;
+        const offX = z.anchor === 'zone' ? z.x + (z.offsetX || 0) : (z.offsetX || 0);
+        const offY = z.anchor === 'zone' ? z.y + (z.offsetY || 0) : (z.offsetY || 0);
+        fillRollZone(c, tile, z, repW, repH, offX, offY);
+      }
+    }
+    c.restore();
+    return out;
+  }
+
+  /* =========================================================
+     Unified Strip Planner for Rooms Wider Than the Roll
+     ========================================================= */
+  function computeRoomStrips(rm, roll) {
+    const dir = rm.layoutDir === 90 ? 90 : 0;
+    const rollW = Math.max(1, roll.widthCm);
+    const rollL = Math.max(0, roll.lengthCm);
+    const strips = [];
+    let consumedV = 0;
+
+    if (dir === 0) {
+      const cutLen = rm.depthCm;
+      for (let x = 0; x < rm.widthCm; x += rollW) {
+        const w = Math.min(rollW, rm.widthCm - x);
+        const available = consumedV + cutLen <= rollL;
+        strips.push({ dst: { x, y: 0, w, h: cutLen }, src: { u: 0, v: consumedV, w, h: cutLen }, dir: 0, cutLengthCm: cutLen, seamPosCm: x > 0 ? x : null, covered: available });
+        if (available) consumedV += cutLen;
+      }
+    } else {
+      const cutLen = rm.widthCm;
+      for (let y = 0; y < rm.depthCm; y += rollW) {
+        const h = Math.min(rollW, rm.depthCm - y);
+        const available = consumedV + cutLen <= rollL;
+        strips.push({ dst: { x: 0, y, w: cutLen, h }, src: { u: 0, v: consumedV, w: h, h: cutLen }, dir: 90, cutLengthCm: cutLen, seamPosCm: y > 0 ? y : null, covered: available });
+        if (available) consumedV += cutLen;
+      }
+    }
+    const coveredAreaM2 = strips.filter(s => s.covered).reduce((acc, s) => acc + (s.dst.w * s.dst.h) / 10000, 0);
+    const floorAreaM2 = (rm.widthCm * rm.depthCm) / 10000;
+    return { strips, coveredAreaM2, floorAreaM2, missingAreaM2: Math.max(0, floorAreaM2 - coveredAreaM2), consumedV, remainingV: Math.max(0, rollL - consumedV), seams: strips.filter(s => s.seamPosCm !== null).map(s => s.seamPosCm) };
+  }
+
+  function getPlacedPieces(rm) {
+    if (!rm.hallMode) return [{ x: rm.pieceXCm, y: rm.pieceYCm, w: rm.pieceWCm, h: rm.pieceHCm }];
+    const pieces = [], pw = rm.pieceWCm, ph = rm.pieceHCm, gap = rm.gapCm;
+    const cols = Math.floor((rm.widthCm + gap) / (pw + gap));
+    const rows = Math.floor((rm.depthCm + gap) / (ph + gap));
+    for (let ry = 0; ry < rows; ry++) for (let rx = 0; rx < cols; rx++) {
+      const x0 = rx * (pw + gap), y0 = ry * (ph + gap);
+      if (rm.obstacleOn) {
+        const ob = rm.obstacle;
+        if (x0 < ob.x + ob.w && x0 + pw > ob.x && y0 < ob.y + ob.h && y0 + ph > ob.y) continue;
+      }
+      pieces.push({ x: x0, y: y0, w: pw, h: ph });
+    }
+    return pieces;
+  }
+
+  /* =========================================================
+     Snapshot Creation & Drawing (Catalog Independence)
+     ========================================================= */
+  async function createSwatchSnapshot({ project = state, sourceType, galleryRollId, designId, colorwayId, cutU, cutV, wCm, hCm }) {
+    const pxW = Math.max(120, Math.min(800, Math.round(wCm * 10)));
+    const pxH = Math.max(120, Math.min(800, Math.round(hCm * 10)));
+    let snapCanvas;
+    let sourceZones = [];
+
+    if (sourceType === 'roll-crop' && galleryRollId) {
+      const resolved = resolveRollAppearance(project, galleryRollId);
+      snapCanvas = await renderRollRegion(resolved, { u: cutU, v: cutV, w: wCm, h: hCm }, { w: pxW, h: pxH }, { project, fresh: true });
+      sourceZones = resolved.zones
+        .filter(z => !(z.x + z.w <= cutU || z.x >= cutU + wCm || z.y + z.h <= cutV || z.y >= cutV + hCm))
+        .map(z => ({ zoneId: z.id, name: z.name, designId: z.designId, colorwayId: z.colorwayId, colorwayVersion: z.colorwayVersion }));
+    } else {
+      const ref = resolveDesignAndColorway(project, designId, colorwayId);
+      if (!ref.ok) throw Error(ref.reason);
+      snapCanvas = await renderTextureCanvas(ref.design, ref.colorway.id, { project, fresh: true });
+      sourceZones = [{ zoneId: null, name: 'التصميم كاملًا', designId: ref.design.id, colorwayId: ref.colorway.id, colorwayVersion: ref.colorway.version || 1 }];
+    }
+    return {
+      snapshotDataUrl: snapCanvas ? snapCanvas.toDataURL('image/png') : null,
+      sourceZones,
+      capturedAt: new Date().toISOString()
+    };
+  }
+
+  async function renderSwatchCanvas(sw, targetPx, project = state, opts = {}) {
+    if (sw.snapshotDataUrl && !opts.ignoreSnapshot) {
+      const img = await loadImage(sw.snapshotDataUrl);
+      if (img) return img;
+    }
+    if (sw.sourceType === 'roll-crop' && sw.galleryRollId) {
+      const resolved = resolveRollAppearance(project, sw.galleryRollId);
+      return await renderRollRegion(resolved, { u: sw.cutU || 0, v: sw.cutV || 0, w: sw.w, h: sw.h }, targetPx, { project, ...opts });
+    }
+    const ref = resolveDesignAndColorway(project, sw.designId, sw.colorwayId);
+    if (!ref.ok) return null;
+    return await renderTextureCanvas(ref.design, ref.colorway.id, { project, ...opts });
+  }
+
+  /* =========================================================
+     Stage Renderers
+     ========================================================= */
+  const canvas = document.getElementById('mainCanvas');
+  const ctx = canvas.getContext('2d');
+  const bookView = document.getElementById('bookView');
+  let sourceTransform = null, colorEditRect = null;
+
+  async function render() {
+    if (!state) return;
+    if (!selectedGalleryRollId && state.gallery.rolls.length) selectedGalleryRollId = state.gallery.rolls[0].id;
+    document.getElementById('zoomLabel').textContent = `${Math.round(viewZoom * 100)}%`;
+    const expBtn = document.getElementById('btnQuickExport');
+    const expLabels = {
+      source: 'تصدير صورة الخامة',
+      colors: 'تصدير الخامة الصافية',
+      roll: 'تصدير الرول المفرود',
+      gallery: 'تصدير المعرض',
+      room: 'تصدير الغرفة',
+      catalog: catalogViewMode === 'book' ? 'طباعة الكتاب كاملًا' : 'تصدير البورد الحالي'
+    };
+    expBtn.textContent = expLabels[currentStage] || 'تصدير PNG';
+
+    if (currentStage === 'catalog' && catalogViewMode === 'book') {
+      canvas.style.display = 'none'; bookView.style.display = 'block'; await renderBookHTML(state, bookView); return;
+    }
+    canvas.style.display = 'block'; bookView.style.display = 'none';
+    const d = getActiveDesign();
+    if (currentStage === 'source') await drawSourceStage(ctx, canvas.width, canvas.height, d);
+    else if (currentStage === 'colors') await drawColorsStage(ctx, canvas.width, canvas.height, d);
+    else if (currentStage === 'roll') await drawRollStage(ctx, canvas.width, canvas.height);
+    else if (currentStage === 'gallery') await drawGalleryStage(ctx, canvas.width, canvas.height, 'editor', state);
+    else if (currentStage === 'room') await drawRoomStage(ctx, canvas.width, canvas.height);
+    else if (currentStage === 'catalog') await drawBoardStage(ctx, canvas.width, canvas.height, 'editor', state);
+  }
+
+  async function drawSourceStage(c, W, H, d) {
+    c.fillStyle = '#0e1118'; c.fillRect(0, 0, W, H);
+    const img = await loadImage(d.srcDataUrl); if (!img) return;
+    const pad = 42;
+    const sc = Math.min((W - pad * 2) / img.width, (H - pad * 2) / img.height) * viewZoom;
+    const dw = img.width * sc, dh = img.height * sc;
+    const ox = (W - dw) / 2, oy = (H - dh) / 2;
+    c.drawImage(img, ox, oy, dw, dh);
+    c.save(); c.strokeStyle = '#d4af37'; c.lineWidth = 2; c.setLineDash([7, 4]);
+    c.strokeRect(ox + d.crop.x * sc, oy + d.crop.y * sc, d.crop.w * sc, d.crop.h * sc);
+    c.restore();
+    d.perspectivePts.forEach((p, i) => {
+      const px = ox + p.x * sc, py = oy + p.y * sc;
+      c.fillStyle = '#22c5a6'; c.strokeStyle = '#fff'; c.lineWidth = 1.5;
+      c.beginPath(); c.arc(px, py, 7, 0, Math.PI * 2); c.fill(); c.stroke();
+      c.fillStyle = '#fff'; c.font = 'bold 11px sans-serif'; c.fillText(String(i + 1), px + 10, py - 8);
+    });
+    c.fillStyle = '#9aa4b8'; c.font = '12px Cairo, sans-serif';
+    c.fillText(`${d.name} | ${img.width}×${img.height} px | ${d.widthCm}×${d.heightCm} سم`, 18, 24);
+    sourceTransform = { ox, oy, scale: sc, imgW: img.width, imgH: img.height };
+  }
+
+  async function drawColorsStage(c, W, H, d) {
+    c.fillStyle = '#0e1118'; c.fillRect(0, 0, W, H);
+    const tex = await renderTextureCanvas(d, d.activeColorwayId);
+    const orig = await loadImage(d.srcDataUrl); if (!tex || !orig) return;
+    const gap = 22, pad = 34;
+    const availW = (W - pad * 2 - gap) / 2, availH = H - pad * 2 - 20;
+    const sc = Math.min(availW / tex.width, availH / tex.height) * viewZoom;
+    const dw = tex.width * sc, dh = tex.height * sc;
+    const xOrig = pad, y = (H - dh) / 2 + 10, xEdit = pad + availW + gap;
+    c.drawImage(orig, d.crop.x, d.crop.y, d.crop.w, d.crop.h, xOrig, y, dw, dh);
+    c.drawImage(tex, xEdit, y, dw, dh);
+    if (maskOverlayVisible && activeMaskId) {
+      const m = d.masks.find(x => x.id === activeMaskId);
+      if (m && m.w === tex.width && m.h === tex.height) {
+        const cov = decodeMask(m.data, m.w * m.h);
+        const mc = document.createElement('canvas'); mc.width = m.w; mc.height = m.h;
+        const mctx = mc.getContext('2d'); const mid = mctx.createImageData(m.w, m.h);
+        for (let p = 0; p < cov.length; p++) if (cov[p] > 10) {
+          mid.data[p * 4] = 34; mid.data[p * 4 + 1] = 197; mid.data[p * 4 + 2] = 166; mid.data[p * 4 + 3] = Math.round(cov[p] * 0.45);
+        }
+        mctx.putImageData(mid, 0, 0); c.drawImage(mc, xEdit, y, dw, dh);
+      }
+    }
+    const cw = getColorway(d, d.activeColorwayId);
+    c.fillStyle = '#e6dcc5'; c.font = 'bold 13px Cairo, sans-serif';
+    c.fillText('الأصل', xOrig, y - 10);
+    c.fillText(`التوليفة: ${cw.name} (${cw.code})`, xEdit, y - 10);
+    colorEditRect = { x: xEdit, y, w: dw, h: dh, texW: tex.width, texH: tex.height };
+  }
+
+  async function drawRollStage(c, W, H) {
+    c.fillStyle = '#0e1118'; c.fillRect(0, 0, W, H);
+    const r = state.roll;
+    const viewLen = Math.min(r.lengthCm, 600);
+    const pad = 54;
+    const sc = Math.min((W - pad * 2) / r.widthCm, (H - pad * 2) / viewLen) * viewZoom;
+    const rw = r.widthCm * sc, rh = viewLen * sc;
+    const ox = (W - rw) / 2, oy = (H - rh) / 2;
+    const surf = await renderRollRegion(r, { u: 0, v: 0, w: r.widthCm, h: viewLen }, { w: Math.max(120, rw), h: Math.max(120, rh) });
+    c.drawImage(surf, ox, oy, rw, rh);
+    c.strokeStyle = '#9aa4b8'; c.lineWidth = 1; c.fillStyle = '#cbd5e1'; c.font = '11px sans-serif';
+    for (let x = 0; x <= r.widthCm; x += 40) {
+      const px = ox + x * sc; c.beginPath(); c.moveTo(px, oy); c.lineTo(px, oy - 7); c.stroke();
+      c.fillText(`${x}`, px - 8, oy - 11);
+    }
+    for (let y = 0; y <= viewLen; y += 100) {
+      const py = oy + y * sc; c.beginPath(); c.moveTo(ox, py); c.lineTo(ox - 7, py); c.stroke();
+      c.fillText(`${y}`, ox - 32, py + 4);
+    }
+    const zSel = r.zones.find(z => z.id === activeRollZoneId);
+    if (zSel) {
+      c.strokeStyle = '#d4af37'; c.lineWidth = 2;
+      c.strokeRect(ox + zSel.x * sc, oy + zSel.y * sc, zSel.w * sc, Math.min(viewLen, zSel.h) * sc);
+    }
+    c.fillStyle = '#9aa4b8'; c.font = '12px Cairo, sans-serif';
+    c.fillText(`المرجع الموحد: u (عرض الخامة) = ${r.widthCm} سم | v (طول الخامة المتاح) = ${r.lengthCm} سم`, 18, 22);
+  }
+
+  async function drawGalleryStage(c, W, H, mode = 'editor', project = state, opts = {}) {
+    const g = project.gallery;
+    const isEditor = mode === 'editor';
+    const isNeutral = neutralLight || g.template === 'neutral' || g.compareLocked;
+    const themes = {
+      warm: ['#2b211a', '#1d1612', '#3a2c20'],
+      bright: ['#e8ebf0', '#cfd6e0', '#b8c2d0'],
+      neutral: ['#1e222b', '#14171f', '#282e3a']
+    };
+    const th = isNeutral ? ['#20242c', '#20242c', '#20242c'] : (themes[g.template] || themes.warm);
+    const grad = c.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, th[0]); grad.addColorStop(0.68, th[0]); grad.addColorStop(0.69, th[1]); grad.addColorStop(1, th[2]);
+    c.fillStyle = grad; c.fillRect(0, 0, W, H);
+    c.fillStyle = g.template === 'bright' && !isNeutral ? '#d9dfe8' : '#2c2520';
+    c.fillRect(40, H * 0.72, W - 80, 26);
+
+    const list = g.rolls.slice(0, 16);
+    const previewOffset = isEditor ? 230 : 0;
+    const availW = W - 120 - previewOffset;
+    const slotW = availW / Math.max(1, list.length);
+    const maxR = Math.min(slotW * 0.42, 66 * g.distance);
+
+    const refRoll = list.find(r => r.id === selectedGalleryRollId) || list[0];
+    let refSurfCache = null;
+
+    for (let i = 0; i < list.length; i++) {
+      const roll = list[i];
+      const resolved = resolveRollAppearance(project, roll.id);
+      const effRoll = g.compareLocked
+        ? { ...roll, diameterCm: list[0].diameterCm, rotationDeg: list[0].rotationDeg, surfaceOriginVCm: list[0].surfaceOriginVCm, windingSign: list[0].windingSign }
+        : roll;
+
+      const cx = 60 + slotW * (i + 0.5);
+      const rh = Math.min(H * 0.54, ((resolved.widthCm || 400) / 400) * H * 0.52 * g.distance);
+      const rw = Math.max(28, maxR * 2);
+      const topY = H * 0.72 - rh;
+      if (!isNeutral) {
+        c.fillStyle = 'rgba(0,0,0,0.35)';
+        c.beginPath(); c.ellipse(cx, H * 0.72 + 4, rw * 0.55, 8, 0, 0, Math.PI * 2); c.fill();
+      }
+      const rCenter = surfacePointOnCylinder(0.5, 0.5, effRoll);
+      const rSpanV = Math.max(120, Math.round(Math.PI * (effRoll.diameterCm || 40) * 0.65));
+      const rStartV = Math.max(0, rCenter.vCm - rSpanV / 2);
+
+      // Render each roll independently using its own resolved appearance!
+      const surf = await renderRollRegion(resolved, { u: 0, v: rStartV, w: resolved.widthCm, h: rSpanV }, { w: 420, h: 420 }, { project, ...opts });
+      if (refRoll && roll.id === refRoll.id) refSurfCache = { surf, effRoll, resolved, rCenter, rStartV, rSpanV };
+
+      const strips = Math.min(64, Math.max(24, Math.round(rw)));
+      const sw = rw / strips;
+      for (let s = 0; s < strips; s++) {
+        const x01 = s / strips;
+        const samp = surfacePointOnCylinder(x01, 0.5, effRoll);
+        const vy = clamp(Math.floor(((samp.vCm - rStartV) / rSpanV) * (surf.height - 1)), 0, surf.height - 2);
+        const colCanvas = drawTransposedColumn(surf, vy, Math.min(96, Math.round(rh)));
+        c.drawImage(colCanvas, cx - rw / 2 + s * sw, topY, sw + 0.6, rh);
+        if (!isNeutral) {
+          const shade = 0.35 + 0.65 * samp.frontNormal;
+          c.fillStyle = `rgba(0,0,0,${clamp(0.65 - shade * 0.65, 0, 0.55)})`;
+          c.fillRect(cx - rw / 2 + s * sw, topY, sw + 0.6, rh);
+        }
+      }
+      c.fillStyle = '#d4af37'; c.beginPath(); c.ellipse(cx, topY, rw / 2, 7, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#18181b'; c.beginPath(); c.ellipse(cx, topY, rw * 0.22, 3, 0, 0, Math.PI * 2); c.fill();
+
+      if (isEditor && refRoll && roll.id === refRoll.id) {
+        c.strokeStyle = '#22c5a6'; c.lineWidth = 2; c.strokeRect(cx - rw / 2 - 4, topY - 10, rw + 8, rh + 18);
+        c.strokeStyle = '#ff4d4d'; c.lineWidth = 1.5;
+        c.beginPath(); c.moveTo(cx - 10, topY + rh / 2); c.lineTo(cx + 10, topY + rh / 2);
+        c.moveTo(cx, topY + rh / 2 - 10); c.lineTo(cx, topY + rh / 2 + 10); c.stroke();
+      }
+      const pZone = resolved.primaryZone;
+      const dCode = pZone?.design?.code || '?';
+      const cwCode = pZone?.colorway?.code || '?';
+      c.fillStyle = g.template === 'bright' && !isNeutral ? '#111' : '#e6dcc5';
+      c.font = 'bold 11px Cairo, sans-serif'; c.textAlign = 'center';
+      c.fillText(`${roll.name} (${effRoll.rotationDeg}°)`, cx, H * 0.72 + 42);
+      c.font = '10px sans-serif';
+      c.fillStyle = '#d4af37';
+      c.fillText(`${dCode} / ${cwCode}`, cx, H * 0.72 + 57);
+    }
+
+    if (isEditor && refSurfCache) {
+      const { surf, effRoll, rCenter } = refSurfCache;
+      const px = W - 210, py = 60, pw = 180, ph = 240;
+      c.fillStyle = 'rgba(0,0,0,0.68)'; c.fillRect(px - 10, py - 30, pw + 20, ph + 86);
+      c.drawImage(surf, px, py, pw, ph);
+      c.strokeStyle = '#d4af37'; c.strokeRect(px, py, pw, ph);
+      c.strokeStyle = '#ff4d4d'; c.lineWidth = 1.5;
+      c.beginPath(); c.moveTo(px + pw / 2 - 10, py + ph / 2); c.lineTo(px + pw / 2 + 10, py + ph / 2);
+      c.moveTo(px + pw / 2, py + ph / 2 - 10); c.lineTo(px + pw / 2, py + ph / 2 + 10); c.stroke();
+      c.fillStyle = '#e6dcc5'; c.font = '11px Cairo, sans-serif'; c.textAlign = 'right';
+      c.fillText(`قصاصة مسطحة: ${refRoll.name}`, px + pw, py - 10);
+      c.fillText(`المركز u=${Math.round(rCenter.uCm)} سم | v=${rCenter.vCm.toFixed(1)} سم`, px + pw, py + ph + 20);
+      c.fillText(`الأعلى: u=0 | اللف: ${effRoll.windingSign === -1 ? 'عكسي' : 'أمامي'}`, px + pw, py + ph + 38);
+    }
+  }
+
+  function drawTransposedColumn(surf, vy, outH) {
+    const tmp = document.createElement('canvas'); tmp.width = 1; tmp.height = outH;
+    const tcx = tmp.getContext('2d');
+    const src = surf.getContext('2d').getImageData(0, vy, surf.width, 1).data;
+    const id = tcx.createImageData(1, outH);
+    for (let y = 0; y < outH; y++) {
+      const ux = clamp(Math.floor((y / outH) * surf.width), 0, surf.width - 1);
+      const si = ux * 4, di = y * 4;
+      id.data[di] = src[si]; id.data[di + 1] = src[si + 1]; id.data[di + 2] = src[si + 2]; id.data[di + 3] = 255;
+    }
+    tcx.putImageData(id, 0, 0);
+    return tmp;
+  }
+
+  async function drawRoomStage(c, W, H) {
+    const rm = state.room;
+    const d = getActiveDesign();
+    if (rm.bgDataUrl) {
+      const bg = await loadImage(rm.bgDataUrl); if (bg) c.drawImage(bg, 0, 0, W, H);
+    } else {
+      const wall = c.createLinearGradient(0, 0, 0, 300);
+      wall.addColorStop(0, '#2a303d'); wall.addColorStop(1, '#1d222d');
+      c.fillStyle = wall; c.fillRect(0, 0, W, 300);
+      c.fillStyle = '#3c342b'; c.fillRect(0, 300, W, H - 300);
+    }
+    const pieces = getPlacedPieces(rm);
+    const plan = computeRoomStrips(rm, state.roll);
+
+    const drawSide = async (clipX, clipW, cwId) => {
+      c.save(); c.beginPath(); c.rect(clipX, 0, clipW, H); c.clip();
+      const dst = rm.corners;
+      const src = [{ x: 0, y: 0 }, { x: rm.widthCm, y: 0 }, { x: rm.widthCm, y: rm.depthCm }, { x: 0, y: rm.depthCm }];
+      const hInv = solveHomography(dst, src);
+      const stripTexes = [];
+      if (rm.floorMode === 'roll') {
+        for (const st of plan.strips) {
+          if (!st.covered) { stripTexes.push(null); continue; }
+          const t = await renderRollRegion(state.roll, st.src, { w: 320, h: 240 });
+          stripTexes.push({ w: t.width, h: t.height, data: t.getContext('2d').getImageData(0, 0, t.width, t.height).data });
+        }
+      }
+      const rugTex = rm.floorMode === 'rug' ? await renderTextureCanvas(d, cwId) : null;
+      const rugData = rugTex ? rugTex.getContext('2d').getImageData(0, 0, rugTex.width, rugTex.height).data : null;
+
+      if (hInv) {
+        const minX = Math.max(Math.floor(clipX), Math.floor(Math.min(...dst.map(p => p.x))));
+        const maxX = Math.min(Math.ceil(clipX + clipW), Math.ceil(Math.max(...dst.map(p => p.x))));
+        const minY = Math.max(0, Math.floor(Math.min(...dst.map(p => p.y))));
+        const maxY = Math.min(H, Math.ceil(Math.max(...dst.map(p => p.y))));
+        const outW = Math.max(1, maxX - minX), outH = Math.max(1, maxY - minY);
+        const imgData = c.createImageData(outW, outH);
+        const dstBuf = imgData.data;
+
+        for (let y = minY; y < maxY; y++) {
+          for (let x = minX; x < maxX; x++) {
+            const fp = projectPoint(hInv, x, y);
+            if (!fp) continue;
+            const fu = fp[0], fv = fp[1];
+            if (fu < 0 || fu >= rm.widthCm || fv < 0 || fv >= rm.depthCm) continue;
+            const di = ((y - minY) * outW + (x - minX)) * 4;
+            const shade = neutralLight ? 1 : (1 - rm.shadowStrength * 0.35);
+
+            if (rm.floorMode === 'roll') {
+              const sIdx = plan.strips.findIndex(st => fu >= st.dst.x && fu < st.dst.x + st.dst.w && fv >= st.dst.y && fv < st.dst.y + st.dst.h);
+              if (sIdx < 0) continue;
+              const st = plan.strips[sIdx];
+              if (!st.covered) {
+                const hatch = ((Math.floor(fu) + Math.floor(fv)) % 24) < 8;
+                dstBuf[di] = hatch ? 229 : 55; dstBuf[di + 1] = hatch ? 83 : 30; dstBuf[di + 2] = hatch ? 83 : 30; dstBuf[di + 3] = 220;
+                continue;
+              }
+              const tex = stripTexes[sIdx];
+              const su = st.dir === 0 ? (fu - st.dst.x) / st.dst.w : (fv - st.dst.y) / st.dst.h;
+              const sv = st.dir === 0 ? (fv - st.dst.y) / st.dst.h : (fu - st.dst.x) / st.dst.w;
+              const tx = clamp(Math.floor(su * tex.w), 0, tex.w - 1);
+              const ty = clamp(Math.floor(sv * tex.h), 0, tex.h - 1);
+              const si = (ty * tex.w + tx) * 4;
+              const nearSeam = st.seamPosCm !== null && ((st.dir === 0 && Math.abs(fu - st.seamPosCm) < 2) || (st.dir === 90 && Math.abs(fv - st.seamPosCm) < 2));
+              dstBuf[di] = nearSeam ? 212 : tex.data[si] * shade; dstBuf[di + 1] = nearSeam ? 175 : tex.data[si + 1] * shade; dstBuf[di + 2] = nearSeam ? 55 : tex.data[si + 2] * shade; dstBuf[di + 3] = 255;
+            } else if (rugTex && rugData) {
+              let hit = false, su = 0, sv = 0;
+              for (const pc of pieces) {
+                if (fu >= pc.x && fu < pc.x + pc.w && fv >= pc.y && fv < pc.y + pc.h) {
+                  hit = true;
+                  su = d.type === 'plain' ? posMod(fu / (d.widthCm || 80), 1) : (fu - pc.x) / pc.w;
+                  sv = d.type === 'plain' ? posMod(fv / (d.heightCm || 80), 1) : (fv - pc.y) / pc.h;
+                  break;
+                }
+              }
+              if (!hit) continue;
+              const tx = clamp(Math.floor(su * rugTex.width), 0, rugTex.width - 1);
+              const ty = clamp(Math.floor(sv * rugTex.height), 0, rugTex.height - 1);
+              const si = (ty * rugTex.width + tx) * 4;
+              dstBuf[di] = rugData[si] * shade; dstBuf[di + 1] = rugData[si + 1] * shade; dstBuf[di + 2] = rugData[si + 2] * shade; dstBuf[di + 3] = 255;
+            }
+          }
+        }
+        const tmp = document.createElement('canvas'); tmp.width = outW; tmp.height = outH;
+        tmp.getContext('2d').putImageData(imgData, 0, 0);
+        c.drawImage(tmp, minX, minY);
+      }
+      c.restore();
+    };
+
+    if (roomCompareAB) {
+      await drawSide(0, W / 2, d.activeColorwayId);
+      await drawSide(W / 2, W / 2, rm.compareColorwayId);
+      c.strokeStyle = '#d4af37'; c.lineWidth = 2; c.beginPath(); c.moveTo(W / 2, 0); c.lineTo(W / 2, H); c.stroke();
+    } else await drawSide(0, W, d.activeColorwayId);
+
+    if (rm.floorMode === 'roll') {
+      const mx = 20, my = 62, mw = 180, mh = Math.max(80, Math.round(mw * (rm.depthCm / rm.widthCm)));
+      c.fillStyle = 'rgba(0,0,0,0.75)'; c.fillRect(mx - 6, my - 22, mw + 12, mh + 34);
+      c.fillStyle = '#d4af37'; c.font = '10px Cairo, sans-serif'; c.fillText(`مخطط الشرائح (${plan.strips.length} | وصلات: ${plan.seams.length})`, mx, my - 6);
+      plan.strips.forEach((st, idx) => {
+        const sx = mx + (st.dst.x / rm.widthCm) * mw, sy = my + (st.dst.y / rm.depthCm) * mh;
+        const sw = (st.dst.w / rm.widthCm) * mw, sh = (st.dst.h / rm.depthCm) * mh;
+        c.fillStyle = st.covered ? (idx % 2 === 0 ? 'rgba(34,197,166,0.45)' : 'rgba(212,175,55,0.4)') : 'rgba(229,83,83,0.45)';
+        c.fillRect(sx, sy, sw, sh); c.strokeStyle = st.covered ? '#fff' : '#ff9d9d'; c.strokeRect(sx, sy, sw, sh);
+        c.fillStyle = '#fff'; c.font = '10px sans-serif'; c.fillText(`${Math.round(st.dst.w)}×${Math.round(st.dst.h)}`, sx + 4, sy + 14);
+        c.fillText(st.covered ? `v=${st.src.v}` : 'ناقص!', sx + 4, sy + 28);
+      });
+    }
+    const covArea = rm.floorMode === 'roll' ? plan.coveredAreaM2 : pieces.reduce((acc, p) => acc + (p.w / 100) * (p.h / 100), 0);
+    const pct = clamp((covArea / Math.max(0.01, plan.floorAreaM2)) * 100, 0, 100).toFixed(1);
+    c.fillStyle = 'rgba(0,0,0,0.78)'; c.fillRect(14, 14, 640, 32);
+    c.fillStyle = '#e6dcc5'; c.font = '12px Cairo, sans-serif';
+    c.fillText(`أرضية ${rm.widthCm / 100}×${rm.depthCm / 100}م | ${rm.floorMode === 'roll' ? `شرائح: ${plan.strips.length}، وصلات: ${plan.seams.length}، ناقص: ${plan.missingAreaM2.toFixed(1)} م²` : `قطع: ${pieces.length}`} | التغطية: ${pct}% (${covArea.toFixed(1)} م²)`, 24, 34);
+  }
+
+  async function drawBoardStage(c, W, H, mode = 'editor', project = state, opts = {}) {
+    const cat = project.catalog;
+    const isExport = mode === 'export';
+    let sc, ox, oy;
+    if (isExport) {
+      sc = Math.min(W / cat.boardW, H / cat.boardH); ox = 0; oy = 0;
+      c.fillStyle = '#f8f8f5'; c.fillRect(0, 0, W, H);
+    } else {
+      c.fillStyle = '#0e1118'; c.fillRect(0, 0, W, H);
+      const pad = 42;
+      sc = Math.min((W - pad * 2) / cat.boardW, (H - pad * 2) / cat.boardH) * viewZoom;
+      const bw = cat.boardW * sc, bh = cat.boardH * sc;
+      ox = (W - bw) / 2; oy = (H - bh) / 2;
+      c.fillStyle = '#f8f8f5'; c.fillRect(ox, oy, bw, bh);
+      c.strokeStyle = '#d4af37'; c.lineWidth = 2; c.strokeRect(ox, oy, bw, bh);
+    }
+
+    const onBoard = cat.swatches.filter(sw => sw.onBoard !== false);
+    for (const sw of onBoard) {
+      const sx = ox + sw.x * sc, sy = oy + sw.y * sc;
+      let w = sw.w * sc, h = sw.h * sc;
+      const imgOrCanvas = await renderSwatchCanvas(sw, { w: Math.max(40, Math.round(w)), h: Math.max(40, Math.round(h)) }, project, opts);
+      if (!imgOrCanvas) {
+        c.fillStyle = 'rgba(229,83,83,0.35)'; c.fillRect(sx, sy, w, h); continue;
+      }
+      if (cat.boardMode === 'full' && imgOrCanvas.width && imgOrCanvas.height) {
+        const aspect = imgOrCanvas.width / imgOrCanvas.height;
+        h = w / aspect;
+      }
+      c.drawImage(imgOrCanvas, sx, sy, w, h);
+      c.strokeStyle = (!isExport && sw.id === selectedSwatchId) ? '#22c5a6' : '#222';
+      c.lineWidth = (!isExport && sw.id === selectedSwatchId) ? Math.max(2, sc * 0.2) : Math.max(1, sc * 0.1);
+      c.strokeRect(sx, sy, w, h);
+      c.fillStyle = '#111'; c.font = `bold ${Math.max(11, Math.round(1.1 * sc))}px sans-serif`;
+      c.fillText(`${sw.code} (${sw.w}×${sw.h} سم)`, sx, sy + h + Math.max(14, Math.round(1.5 * sc)));
+    }
+    const bh = cat.boardH * sc;
+    c.fillStyle = '#111'; c.fillRect(ox + 2 * sc, oy + bh - 3 * sc, 10 * sc, Math.max(4, sc * 0.5));
+    c.font = `${Math.max(10, Math.round(sc))}px Cairo, sans-serif`;
+    c.fillText('10 سم', ox + 2 * sc, oy + bh - 3.6 * sc);
+  }
+
+  async function renderBookHTML(project = state, targetEl = bookView, opts = {}) {
+    const cat = project.catalog;
+    let html = '';
+    for (const pg of cat.pages) {
+      if (pg.type === 'cover') {
+        html += `<div class="book-page" style="display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;background:linear-gradient(135deg,#151b26,#2b2316);color:#f3e6b8">
+          <div style="font-size:42px;color:#d4af37;margin-bottom:16px">◆</div>
+          <h1 style="font-size:32px;margin:0">${cat.title}</h1>
+          <p style="color:#cfd6e6;margin-top:12px">${project.collectionName}</p>
+          <div class="scale-bar" style="color:#d4af37"><i></i><span>علامة فحص 10 سم (اضبط الطباعة على 100%)</span></div>
+        </div>`;
+      } else if (pg.type === 'toc') {
+        const productPages = cat.pages.filter(p => p.type === 'swatch' || p.type === 'single' || p.type === 'grid');
+        html += `<div class="book-page"><h2>${pg.title}</h2><ul>${
+          productPages.length
+            ? productPages.map((p, i) => `<li style="margin:8px 0">${i + 1}. <b>${p.title}</b> ${p.swatchId ? `(${cat.swatches.find(s => s.id === p.swatchId)?.code || ''})` : ''}</li>`).join('')
+            : '<li style="color:#666">لا توجد صفحات منتجات مضافة بعد.</li>'
+        }</ul></div>`;
+      } else if (pg.type === 'swatch') {
+        const sw = cat.swatches.find(s => s.id === pg.swatchId);
+        if (!sw) { html += `<div class="book-page"><h2>${pg.title}</h2><p style="color:#c00">العينة المرتبطة غير موجودة</p></div>`; continue; }
+        const imgOrCanvas = await renderSwatchCanvas(sw, { w: 480, h: 480 }, project, opts);
+        const dataUrl = imgOrCanvas?.toDataURL ? imgOrCanvas.toDataURL('image/png') : (sw.snapshotDataUrl || '');
+        const des = project.designs.find(d => d.id === sw.designId);
+        const cw = des?.colorways.find(c => c.id === sw.colorwayId);
+        html += `<div class="book-page">
+          <h2>${pg.title} — <span style="color:#8e6e18">${sw.code}</span></h2>
+          <div style="text-align:center;margin:16px 0">
+            <img src="${dataUrl}" style="max-width:100%;max-height:330px;object-fit:contain;border:1px solid #d6dbe6;border-radius:6px" />
+          </div>
+          <div style="background:#f5f6f8;border:1px solid #e1e5ed;border-radius:6px;padding:12px;font-size:13px;line-height:1.8">
+            <div><b>كود العينة:</b> ${sw.code} | <b>كود التصميم:</b> ${des?.code || '-'} | <b>كود التوليفة:</b> ${cw?.code || '-'}</div>
+            <div><b>مقاس القصاصة:</b> ${sw.w}×${sw.h} سم | <b>بداية القص:</b> u=${sw.cutU || 0} سم، v=${sw.cutV || 0} سم</div>
+            <div><b>نوع المصدر:</b> ${sw.sourceType === 'roll-crop' ? 'قصاصة من الرول (Snapshot مثبّت)' : 'عرض التصميم كاملًا'}</div>
+          </div>
+        </div>`;
+      } else if (pg.type === 'single') {
+        const ref = resolveDesignAndColorway(project, pg.designId, pg.colorwayId);
+        if (!ref.ok) { html += `<div class="book-page"><h2>${pg.title}</h2><p style="color:#c00">${ref.reason}</p></div>`; continue; }
+        const tex = await renderTextureCanvas(ref.design, ref.colorway.id, { project, ...opts });
+        html += `<div class="book-page"><h2>${ref.design.name} (${ref.design.code} / ${ref.colorway.code})</h2>
+          <img src="${tex?.toDataURL() || ''}" style="width:100%;max-height:330px;object-fit:contain;border:1px solid #ddd;border-radius:6px" />
+          <p>المقاس الفيزيائي: ${ref.design.widthCm}×${ref.design.heightCm} سم | التوليفة: ${ref.colorway.name}</p>
+        </div>`;
+      } else if (pg.type === 'grid') {
+        const d = project.designs.find(x => x.id === pg.designId);
+        if (!d) continue;
+        const cards = [];
+        for (const cw of d.colorways) {
+          const tex = await renderTextureCanvas(d, cw.id, { project, ...opts });
+          cards.push(`<div class="book-card"><img src="${tex?.toDataURL() || ''}" /><div><b>${cw.name}</b></div><div style="font-size:11px;color:#555">${cw.code}</div></div>`);
+        }
+        html += `<div class="book-page"><h2>${pg.title}</h2><div class="book-grid">${cards.join('')}</div></div>`;
+      }
+    }
+    targetEl.innerHTML = html;
+  }
+
+  /* =========================================================
+     Properties Panel
+     ========================================================= */
+  function renderProps() {
+    const panel = document.getElementById('propsPanel');
+    const d = getActiveDesign();
+
+    if (currentStage === 'source') {
+      const targetZone = state.roll.zones.find(x => x.id === activeRollZoneId) || state.roll.zones[0];
+      panel.innerHTML = `
+        <div class="card"><h4>التصاميم <span>${state.designs.length}</span></h4>
+          <div class="list">${state.designs.map(x => `<div class="item ${x.id === d.id ? 'active' : ''}" data-sel-des="${x.id}"><span>${x.name}</span><span class="pill">${x.code}</span></div>`).join('')}</div>
+          <div class="row"><button id="dupDesign">نسخ</button><button class="danger" id="delDesign">حذف</button></div>
+          ${targetZone ? `<button class="teal" id="btnApplyActiveToZone">تطبيق على منطقة الرول المحددة (${targetZone.name})</button>` : ''}
+        </div>
+        <div class="card"><h4>بيانات المصدر</h4>
+          <label>الاسم</label><input id="desName" value="${d.name}" />
+          <div class="row">
+            <div><label>الكود</label><input id="desCode" value="${d.code}" /></div>
+            <div><label>نوع المنتج</label><select id="desType">
+              <option value="repeat" ${d.type === 'repeat' ? 'selected' : ''}>وحدة نقشة تتكرر</option>
+              <option value="rug" ${d.type === 'rug' ? 'selected' : ''}>سجادة قطعة كاملة</option>
+              <option value="plain" ${d.type === 'plain' ? 'selected' : ''}>موكيت سادة</option>
+            </select></div>
+          </div>
+          <div class="row">
+            <div class="unit-wrap"><label>العرض الحقيقي</label><input type="number" id="desW" value="${d.widthCm}" /><span>سم</span></div>
+            <div class="unit-wrap"><label>الارتفاع الحقيقي</label><input type="number" id="desH" value="${d.heightCm}" /><span>سم</span></div>
+          </div>
+          <div class="row"><button id="rot90">تدوير 90°</button><button id="resetCrop">إعادة ضبط القص</button></div>
+        </div>`;
+      panel.querySelectorAll('[data-sel-des]').forEach(el => el.onclick = () => { state.activeDesignId = el.dataset.selDes; activeMaskId = getActiveDesign().masks[0]?.id || null; renderAll(); });
+      if (targetZone) panel.querySelector('#btnApplyActiveToZone').onclick = () => applyDesignToZone(targetZone, d, d.activeColorwayId);
+      panel.querySelector('#desName').onchange = e => { pushUndo(); d.name = e.target.value; renderAll(); };
+      panel.querySelector('#desCode').onchange = e => { pushUndo(); d.code = e.target.value; render(); };
+      panel.querySelector('#desType').onchange = e => { pushUndo(); d.type = e.target.value; invalidateCaches(); render(); };
+      panel.querySelector('#desW').onchange = e => { pushUndo(); d.widthCm = Math.max(1, +e.target.value); invalidateCaches(); render(); };
+      panel.querySelector('#desH').onchange = e => { pushUndo(); d.heightCm = Math.max(1, +e.target.value); invalidateCaches(); render(); };
+      panel.querySelector('#rot90').onclick = () => { pushUndo(); d.rotationDeg = (d.rotationDeg + 90) % 360; invalidateCaches(); render(); };
+      panel.querySelector('#resetCrop').onclick = () => { pushUndo(); d.crop = { x: 0, y: 0, w: d.naturalW, h: d.naturalH }; invalidateCaches(); render(); };
+      panel.querySelector('#dupDesign').onclick = () => {
+        pushUndo(); const copy = JSON.parse(JSON.stringify(d)); copy.id = uid('des'); copy.name += ' (نسخة)';
+        state.designs.push(copy); state.activeDesignId = copy.id; renderAll();
+      };
+      panel.querySelector('#delDesign').onclick = () => {
+        if (state.designs.length <= 1) return toast('لا يمكن حذف آخر تصميم', true);
+        pushUndo(); state.designs = state.designs.filter(x => x.id !== d.id); state.activeDesignId = state.designs[0].id; renderAll();
+      };
+    } else if (currentStage === 'colors') {
+      const cw = getColorway(d, d.activeColorwayId);
+      const targetZone = state.roll.zones.find(x => x.id === activeRollZoneId) || state.roll.zones[0];
+      panel.innerHTML = `
+        <div class="card"><h4>التوليفات</h4>
+          <div class="list">${d.colorways.map(c => `<div class="item ${c.id === cw.id ? 'active' : ''}" data-sel-cw="${c.id}"><span>${c.name}</span><span class="pill">${c.code}</span></div>`).join('')}</div>
+          <div class="row"><button class="teal" id="genCw">+ توليفة</button><button id="autoMasksBtn">اقترح أقنعة</button></div>
+          <button class="primary" id="btnAddCwToCatalog">إضافة هذه التوليفة إلى الكتالوج</button>
+          ${targetZone ? `<button id="btnApplyCwToZone">تطبيق التوليفة على (${targetZone.name})</button>` : ''}
+        </div>
+        <div class="card"><h4>الأقنعة ومناطق اللون</h4>
+          <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chkOverlay" ${maskOverlayVisible ? 'checked' : ''} /> إظهار تظليل القناع</label>
+          <div class="list">${d.masks.map(m => `<div class="item ${m.id === activeMaskId ? 'active' : ''}" data-sel-m="${m.id}"><span style="display:flex;align-items:center;gap:6px"><span class="swatch" style="background:${cw.assignments[m.id] || m.color}"></span>${m.name}${m.locked ? ' (مقفل)' : ''}</span><span class="pill">${m.areaPct}%</span></div>`).join('')}</div>
+          <div class="row">
+            <div><label>لون المنطقة</label><input type="color" id="maskColorPick" value="${cw.assignments[activeMaskId] || '#d4af37'}" /></div>
+            <div><label>فرشاة</label><select id="brushMode"><option value="add" ${maskBrushMode === 'add' ? 'selected' : ''}>إضافة</option><option value="erase" ${maskBrushMode === 'erase' ? 'selected' : ''}>مسح</option></select></div>
+          </div>
+          <div class="row"><button id="toggleLockMask">قفل / فتح القناع</button><button id="toggleWeave">${d.renderMode === 'weave' ? 'ألوان صافية' : 'محاكاة نسيج'}</button></div>
+        </div>`;
+      panel.querySelectorAll('[data-sel-cw]').forEach(el => el.onclick = () => { d.activeColorwayId = el.dataset.selCw; invalidateCaches(); renderAll(); });
+      panel.querySelectorAll('[data-sel-m]').forEach(el => el.onclick = () => { activeMaskId = el.dataset.selM; renderAll(); });
+      panel.querySelector('#chkOverlay').onchange = e => { maskOverlayVisible = e.target.checked; render(); };
+      panel.querySelector('#autoMasksBtn').onclick = async () => { pushUndo(); await buildAutoMasks(d, 4); toast('تم توليد الأقنعة'); renderAll(); };
+      panel.querySelector('#btnAddCwToCatalog').onclick = () => openSampleModal({ mode: 'colorway', designId: d.id, colorwayId: cw.id });
+      if (targetZone) panel.querySelector('#btnApplyCwToZone').onclick = () => applyDesignToZone(targetZone, d, cw.id);
+      panel.querySelector('#genCw').onclick = () => {
+        pushUndo(); const nc = { id: uid('col'), name: `توليفة ${d.colorways.length + 1}`, code: `CW-0${d.colorways.length + 1}`, assignments: { ...cw.assignments }, version: 1 };
+        d.colorways.push(nc); d.activeColorwayId = nc.id; invalidateCaches(); renderAll();
+      };
+      panel.querySelector('#maskColorPick').oninput = e => { if (!activeMaskId) return; cw.assignments[activeMaskId] = e.target.value; cw.version = (cw.version || 1) + 1; invalidateCaches(); render(); };
+      panel.querySelector('#brushMode').onchange = e => maskBrushMode = e.target.value;
+      panel.querySelector('#toggleLockMask').onclick = () => { const m = d.masks.find(x => x.id === activeMaskId); if (!m) return; pushUndo(); m.locked = !m.locked; invalidateCaches(); renderAll(); };
+      panel.querySelector('#toggleWeave').onclick = () => { pushUndo(); d.renderMode = d.renderMode === 'weave' ? 'flat' : 'weave'; invalidateCaches(); renderAll(); };
+    } else if (currentStage === 'roll') {
+      const r = state.roll;
+      const z = r.zones.find(x => x.id === activeRollZoneId) || r.zones[0];
+      if (z) activeRollZoneId = z.id;
+      const zRef = z ? resolveDesignAndColorway(state, z.designId, z.colorwayId) : null;
+      const zDesign = zRef?.design || state.designs.find(x => x.id === z?.designId);
+
+      panel.innerHTML = `
+        <div class="card"><h4>أبعاد الرول المرجعي</h4>
+          <div class="row">
+            <div class="unit-wrap"><label>العرض (u)</label><input type="number" id="rW" value="${r.widthCm}" /><span>سم</span></div>
+            <div class="unit-wrap"><label>الطول (v)</label><input type="number" id="rL" value="${r.lengthCm}" /><span>سم</span></div>
+          </div>
+        </div>
+        <div class="card"><h4>المناطق (${r.zones.length})</h4>
+          <div class="list">${r.zones.map(zz => {
+            const rf = resolveDesignAndColorway(state, zz.designId, zz.colorwayId);
+            return `<div class="item ${zz.id === activeRollZoneId ? 'active' : ''} ${!rf.ok ? 'error' : ''}" data-sel-z="${zz.id}"><span>${zz.name}${!rf.ok ? ' ⚠' : ''}</span><span class="pill">${zz.w}×${zz.h}</span></div>`;
+          }).join('')}</div>
+          ${z ? `
+          ${!zRef.ok ? `<div class="note warn">${zRef.reason}</div>` : `
+          <div class="thumb-box"><img src="${zRef.design.srcDataUrl}" /><div><b>${z.name}</b><div style="font-size:11px;color:var(--muted)">${zRef.design.name} — ${zRef.colorway.code}</div></div></div>`}
+          <label>تصميم المنطقة</label>
+          <select id="zDes">${state.designs.map(ds => `<option value="${ds.id}" ${ds.id === z.designId ? 'selected' : ''}>${ds.name} (${ds.code})</option>`).join('')}</select>
+          <label>التوليفة (من تصميم المنطقة فقط)</label>
+          <select id="zCw">${(zDesign?.colorways || []).map(c => `<option value="${c.id}" ${c.id === z.colorwayId ? 'selected' : ''}>${c.name} (${c.code})</option>`).join('')}</select>
+          ${pendingRepeatChoice && pendingRepeatChoice.zoneId === z.id ? `
+          <div class="note">المقاس الفيزيائي تغيّر! اختر:<div class="row" style="margin-top:6px">
+            <button class="teal" id="btnUseNewRepeat">جديد (${pendingRepeatChoice.newW}×${pendingRepeatChoice.newH})</button>
+            <button id="btnKeepZoneRepeat">الحالي (${z.repeatWCm}×${z.repeatHCm})</button>
+          </div></div>` : ''}
+          <div class="row">
+            <div class="unit-wrap"><label>u بداية</label><input type="number" id="zX" value="${z.x}" /><span>سم</span></div>
+            <div class="unit-wrap"><label>العرض</label><input type="number" id="zW" value="${z.w}" /><span>سم</span></div>
+          </div>
+          <div class="row">
+            <div class="unit-wrap"><label>تكرار أفقي</label><input type="number" id="zRW" value="${z.repeatWCm}" /><span>سم</span></div>
+            <div class="unit-wrap"><label>تكرار رأسي</label><input type="number" id="zRH" value="${z.repeatHCm}" /><span>سم</span></div>
+          </div>` : ''}
+        </div>`;
+      panel.querySelector('#rW').onchange = e => { pushUndo(); r.widthCm = Math.max(20, +e.target.value); render(); };
+      panel.querySelector('#rL').onchange = e => { pushUndo(); r.lengthCm = Math.max(20, +e.target.value); render(); };
+      panel.querySelectorAll('[data-sel-z]').forEach(el => el.onclick = () => { activeRollZoneId = el.dataset.selZ; pendingRepeatChoice = null; renderAll(); });
+      if (z) {
+        panel.querySelector('#zDes').onchange = e => { const newD = state.designs.find(ds => ds.id === e.target.value); if (newD) applyDesignToZone(z, newD, newD.activeColorwayId || newD.colorways[0].id); };
+        panel.querySelector('#zCw').onchange = e => { pushUndo(); z.colorwayId = e.target.value; render(); };
+        panel.querySelector('#zX').onchange = e => { pushUndo(); z.x = +e.target.value; render(); };
+        panel.querySelector('#zW').onchange = e => { pushUndo(); z.w = Math.max(5, +e.target.value); render(); };
+        panel.querySelector('#zRW').onchange = e => { pushUndo(); z.repeatWCm = Math.max(5, +e.target.value); render(); };
+        panel.querySelector('#zRH').onchange = e => { pushUndo(); z.repeatHCm = Math.max(5, +e.target.value); render(); };
+        if (pendingRepeatChoice && pendingRepeatChoice.zoneId === z.id) {
+          panel.querySelector('#btnUseNewRepeat').onclick = () => { pushUndo(); z.repeatWCm = pendingRepeatChoice.newW; z.repeatHCm = pendingRepeatChoice.newH; pendingRepeatChoice = null; renderAll(); };
+          panel.querySelector('#btnKeepZoneRepeat').onclick = () => { pendingRepeatChoice = null; renderAll(); };
+        }
+      }
+    } else if (currentStage === 'gallery') {
+      const g = state.gallery;
+      const curRoll = g.rolls.find(r => r.id === selectedGalleryRollId) || g.rolls[0];
+      if (curRoll) selectedGalleryRollId = curRoll.id;
+      const curIdx = g.rolls.findIndex(r => r.id === selectedGalleryRollId);
+      const targetZoneId = curRoll?.targetZoneId || state.roll.zones[0]?.id;
+      const resolved = curRoll ? resolveRollAppearance(state, curRoll.id) : null;
+      const tZone = resolved?.zones.find(z => z.id === targetZoneId);
+      const tDesign = state.designs.find(x => x.id === tZone?.designId) || d;
+
+      panel.innerHTML = `
+        <div class="card"><h4>معرض الرولات (مستقل لكل رول)</h4>
+          <select id="gTpl"><option value="warm" ${g.template === 'warm' ? 'selected' : ''}>معرض دافئ</option><option value="bright" ${g.template === 'bright' ? 'selected' : ''}>صالة مشرقة</option><option value="neutral" ${g.template === 'neutral' ? 'selected' : ''}>استوديو محايد</option></select>
+          <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chkCompareLock" ${g.compareLocked ? 'checked' : ''} /> وضع مقارنة (تثبيت القطر والزاوية والإضاءة)</label>
+          <div class="row"><button id="addRoll">+ إضافة</button><button id="dupRoll">نسخ الرول</button></div>
+          <div class="row"><button id="moveLeft">تحريك يمينًا</button><button class="danger" id="remRoll">حذف الرول</button></div>
+        </div>
+        ${curRoll ? `
+        <div class="card"><h4>خصائص الرول المحدد: ${curRoll.name}</h4>
+          <select id="selGalleryRoll">${g.rolls.map(rr => `<option value="${rr.id}" ${rr.id === curRoll.id ? 'selected' : ''}>${rr.name}</option>`).join('')}</select>
+          <label>المنطقة المستهدفة</label>
+          <select id="grTargetZone">${state.roll.zones.map(zz => `<option value="${zz.id}" ${zz.id === targetZoneId ? 'selected' : ''}>${zz.name}</option>`).join('')}</select>
+          <label>التصميم</label>
+          <select id="grDesign">${state.designs.map(ds => `<option value="${ds.id}" ${ds.id === tZone?.designId ? 'selected' : ''}>${ds.name} (${ds.code})</option>`).join('')}</select>
+          <label>التوليفة (من التصميم المختار فقط)</label>
+          <select id="grColorway">${(tDesign?.colorways || []).map(c => `<option value="${c.id}" ${c.id === tZone?.colorwayId ? 'selected' : ''}>${c.name} (${c.code})</option>`).join('')}</select>
+          <label>دوران الرول المحدد (${curRoll.rotationDeg}°)</label>
+          <input type="range" id="rollRot" min="-180" max="180" value="${curRoll.rotationDeg}" />
+          <label>اتجاه اللف</label>
+          <select id="rollSign"><option value="1" ${curRoll.windingSign !== -1 ? 'selected' : ''}>أمامي (+1)</option><option value="-1" ${curRoll.windingSign === -1 ? 'selected' : ''}>عكسي (−1)</option></select>
+          <button class="primary" id="btnTakeSample">أخذ عينة من هذا الرول</button>
+        </div>` : ''}`;
+
+      panel.querySelector('#gTpl').onchange = e => { pushUndo(); g.template = e.target.value; render(); };
+      panel.querySelector('#chkCompareLock').onchange = e => { pushUndo(); g.compareLocked = e.target.checked; render(); };
+      panel.querySelector('#addRoll').onclick = () => {
+        if (g.rolls.length >= 16) return toast('الحد الأقصى 16 رولًا', true);
+        pushUndo();
+        const nr = { id: uid('r'), name: `رول ${g.rolls.length + 1}`, source: 'roll', targetZoneId: state.roll.zones[0]?.id, zoneOverrides: {}, diameterCm: 40, fabricWidthCm: state.roll.widthCm, wrapDir: 'length', rotationDeg: 0, surfaceOriginVCm: 120, windingSign: 1 };
+        g.rolls.push(nr); selectedGalleryRollId = nr.id; renderAll();
+      };
+      panel.querySelector('#dupRoll').onclick = () => {
+        if (!curRoll || g.rolls.length >= 16) return;
+        pushUndo();
+        const copy = JSON.parse(JSON.stringify(curRoll)); copy.id = uid('r'); copy.name += ' (نسخة)';
+        g.rolls.push(copy); selectedGalleryRollId = copy.id; renderAll();
+      };
+      panel.querySelector('#moveLeft').onclick = () => {
+        if (curIdx <= 0) return;
+        pushUndo();
+        [g.rolls[curIdx - 1], g.rolls[curIdx]] = [g.rolls[curIdx], g.rolls[curIdx - 1]];
+        renderAll();
+      };
+      panel.querySelector('#remRoll').onclick = () => {
+        if (g.rolls.length <= 1) return;
+        pushUndo(); g.rolls = g.rolls.filter(r => r.id !== curRoll.id);
+        selectedGalleryRollId = g.rolls[0]?.id || null; renderAll();
+      };
+      if (curRoll) {
+        panel.querySelector('#selGalleryRoll').onchange = e => { selectedGalleryRollId = e.target.value; renderAll(); };
+        panel.querySelector('#grTargetZone').onchange = e => { pushUndo(); curRoll.targetZoneId = e.target.value; renderAll(); };
+        panel.querySelector('#grDesign').onchange = e => {
+          const newD = state.designs.find(ds => ds.id === e.target.value); if (!newD) return;
+          pushUndo();
+          curRoll.zoneOverrides = curRoll.zoneOverrides || {};
+          curRoll.zoneOverrides[targetZoneId] = { designId: newD.id, colorwayId: newD.activeColorwayId || newD.colorways[0].id };
+          renderAll();
+        };
+        panel.querySelector('#grColorway').onchange = e => {
+          pushUndo();
+          curRoll.zoneOverrides = curRoll.zoneOverrides || {};
+          const prevDes = curRoll.zoneOverrides[targetZoneId]?.designId || tZone?.designId || d.id;
+          curRoll.zoneOverrides[targetZoneId] = { designId: prevDes, colorwayId: e.target.value };
+          renderAll();
+        };
+        panel.querySelector('#rollRot').oninput = e => { curRoll.rotationDeg = +e.target.value; render(); };
+        panel.querySelector('#rollSign').onchange = e => { pushUndo(); curRoll.windingSign = +e.target.value; render(); };
+        panel.querySelector('#btnTakeSample').onclick = () => openSampleModal({ mode: 'roll', galleryRollId: curRoll.id });
+      }
+    } else if (currentStage === 'room') {
+      const rm = state.room;
+      panel.innerHTML = `
+        <div class="card"><h4>الغرفة والقاعة</h4>
+          <label>مصدر الفرش</label>
+          <select id="rmFloorMode"><option value="rug" ${rm.floorMode === 'rug' ? 'selected' : ''}>سجادة / قطع</option><option value="roll" ${rm.floorMode === 'roll' ? 'selected' : ''}>فرش من الرول المركب (شرائح)</option></select>
+          <label>اتجاه الفرش</label>
+          <select id="rmDir"><option value="0" ${rm.layoutDir !== 90 ? 'selected' : ''}>0° — عرض الرول على عرض الغرفة</option><option value="90" ${rm.layoutDir === 90 ? 'selected' : ''}>90° — عرض الرول على عمق الغرفة</option></select>
+          <div class="row">
+            <div class="unit-wrap"><label>عرض الغرفة</label><input type="number" id="rmW" value="${rm.widthCm}" /><span>سم</span></div>
+            <div class="unit-wrap"><label>عمق الغرفة</label><input type="number" id="rmD" value="${rm.depthCm}" /><span>سم</span></div>
+          </div>
+          <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chkHall" ${rm.hallMode ? 'checked' : ''} /> توزيع القاعة التلقائي</label>
+          <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chkObs" ${rm.obstacleOn ? 'checked' : ''} /> تفعيل عائق (${rm.obstacle.w}×${rm.obstacle.h} سم)</label>
+          <div class="row">
+            <div class="unit-wrap"><label>عرض القطعة</label><input type="number" id="pW" value="${rm.pieceWCm}" /><span>سم</span></div>
+            <div class="unit-wrap"><label>طول القطعة</label><input type="number" id="pH" value="${rm.pieceHCm}" /><span>سم</span></div>
+          </div>
+          <div class="row">
+            <div class="unit-wrap"><label>فاصل</label><input type="number" id="pGap" value="${rm.gapCm}" /><span>سم</span></div>
+            <button id="btnAB">${roomCompareAB ? 'إلغاء A/B' : 'مقارنة A/B'}</button>
+          </div>
+        </div>`;
+      panel.querySelector('#rmFloorMode').onchange = e => { pushUndo(); rm.floorMode = e.target.value; render(); };
+      panel.querySelector('#rmDir').onchange = e => { pushUndo(); rm.layoutDir = +e.target.value; render(); };
+      panel.querySelector('#rmW').onchange = e => { pushUndo(); rm.widthCm = Math.max(100, +e.target.value); render(); };
+      panel.querySelector('#rmD').onchange = e => { pushUndo(); rm.depthCm = Math.max(100, +e.target.value); render(); };
+      panel.querySelector('#chkHall').onchange = e => { pushUndo(); rm.hallMode = e.target.checked; render(); };
+      panel.querySelector('#chkObs').onchange = e => { pushUndo(); rm.obstacleOn = e.target.checked; render(); };
+      panel.querySelector('#pW').onchange = e => { pushUndo(); rm.pieceWCm = Math.max(40, +e.target.value); render(); };
+      panel.querySelector('#pH').onchange = e => { pushUndo(); rm.pieceHCm = Math.max(40, +e.target.value); render(); };
+      panel.querySelector('#pGap').onchange = e => { pushUndo(); rm.gapCm = Math.max(0, +e.target.value); render(); };
+      panel.querySelector('#btnAB').onclick = () => { roomCompareAB = !roomCompareAB; renderAll(); };
+    } else if (currentStage === 'catalog') {
+      const cat = state.catalog;
+      const selSw = cat.swatches.find(s => s.id === selectedSwatchId);
+      panel.innerHTML = `
+        <div class="card"><h4>الكتالوج والبورد</h4>
+          <div class="row"><button class="${catalogViewMode === 'board' ? 'primary' : ''}" id="modeBoard">بورد العينات</button><button class="${catalogViewMode === 'book' ? 'primary' : ''}" id="modeBook">الكتاب</button></div>
+          <div class="row">
+            <div class="unit-wrap"><label>عرض البورد</label><input type="number" id="bW" value="${cat.boardW}" /><span>سم</span></div>
+            <div class="unit-wrap"><label>ارتفاع البورد</label><input type="number" id="bH" value="${cat.boardH}" /><span>سم</span></div>
+          </div>
+          <select id="bMode"><option value="real" ${cat.boardMode === 'real' ? 'selected' : ''}>عينة بالمقاس الحقيقي</option><option value="full" ${cat.boardMode === 'full' ? 'selected' : ''}>المنتج كاملًا</option></select>
+          <button class="teal" id="btnPrintBook">طباعة الكتاب / حفظ PDF</button>
+        </div>
+        <div class="card"><h4>العينات المسجلة (${cat.swatches.length})</h4>
+          <div class="list">${cat.swatches.map(sw => `<div class="item ${sw.id === selectedSwatchId ? 'active' : ''}" data-sel-sw="${sw.id}"><span>${sw.code}</span><span class="pill">${sw.w}×${sw.h}</span></div>`).join('') || '<div class="note">لا توجد عينات بعد. خذ عينة من معرض الرولات أو من محرر الألوان.</div>'}</div>
+          ${selSw ? `
+          <div class="row">
+            <div class="unit-wrap"><label>س (سم)</label><input type="number" id="swX" value="${selSw.x}" /><span>سم</span></div>
+            <div class="unit-wrap"><label>ص (سم)</label><input type="number" id="swY" value="${selSw.y}" /><span>سم</span></div>
+          </div>
+          <div class="note">المصدر: ${selSw.sourceType === 'roll-crop' ? `رول (u=${selSw.cutU}, v=${selSw.cutV})` : 'التصميم كاملًا'}</div>
+          <button class="teal" id="btnRefreshSw">تحديث العينة من المصدر</button>
+          <button class="danger" id="btnDelSw">حذف العينة</button>` : ''}
+        </div>`;
+      panel.querySelector('#modeBoard').onclick = () => { catalogViewMode = 'board'; renderAll(); };
+      panel.querySelector('#modeBook').onclick = () => { catalogViewMode = 'book'; renderAll(); };
+      panel.querySelector('#bW').onchange = e => { pushUndo(); cat.boardW = Math.max(20, +e.target.value); render(); };
+      panel.querySelector('#bH').onchange = e => { pushUndo(); cat.boardH = Math.max(20, +e.target.value); render(); };
+      panel.querySelector('#bMode').onchange = e => { pushUndo(); cat.boardMode = e.target.value; render(); };
+      panel.querySelector('#btnPrintBook').onclick = prepareAndPrintBook;
+      panel.querySelectorAll('[data-sel-sw]').forEach(el => el.onclick = () => { selectedSwatchId = el.dataset.selSw; renderAll(); });
+      if (selSw) {
+        panel.querySelector('#swX').onchange = e => { pushUndo(); selSw.x = +e.target.value; render(); };
+        panel.querySelector('#swY').onchange = e => { pushUndo(); selSw.y = +e.target.value; render(); };
+        panel.querySelector('#btnRefreshSw').onclick = () => openRefreshModal(selSw);
+        panel.querySelector('#btnDelSw').onclick = () => {
+          pushUndo();
+          cat.swatches = cat.swatches.filter(s => s.id !== selSw.id);
+          cat.pages = cat.pages.filter(p => p.swatchId !== selSw.id);
+          selectedSwatchId = cat.swatches[0]?.id || null;
+          renderAll();
+        };
+      }
+    }
+  }
+
+  function applyDesignToZone(zone, design, colorwayId) {
+    const cw = design.colorways.find(c => c.id === colorwayId) || design.colorways[0];
+    pushUndo();
+    const diffRepeat = zone.repeatWCm !== design.widthCm || zone.repeatHCm !== design.heightCm;
+    zone.designId = design.id; zone.colorwayId = cw.id;
+    pendingRepeatChoice = diffRepeat ? { zoneId: zone.id, newDesignId: design.id, newColorwayId: cw.id, newW: design.widthCm, newH: design.heightCm } : null;
+    invalidateCaches(); toast(`تم تطبيق "${design.name}" (${cw.code}) على "${zone.name}"`); renderAll();
+  }
+
+  async function prepareAndPrintBook() {
+    try {
+      catalogViewMode = 'book';
+      await renderAll();
+      for (const img of bookView.querySelectorAll('img')) {
+        try { await img.decode(); }
+        catch { throw Error('تعذر تجهيز صورة ' + (img.closest('.book-page')?.querySelector('h2')?.textContent || 'الكتاب')); }
+      }
+      await document.fonts.ready;
+      window.print();
+    } catch (err) { toast(err.message, true); }
+  }
+
+  function renderAll() { renderProps(); return render(); }
+
+  /* =========================================================
+     Sample Modal (Roll Crop & Colorway -> Unified Swatch)
+     ========================================================= */
+  let sampleModalCtx = null;
+
+  async function openSampleModal(cfg) {
+    sampleModalCtx = cfg;
+    const modal = document.getElementById('sampleModal');
+    const isRoll = cfg.mode === 'roll';
+    document.getElementById('sampleModalTitle').textContent = isRoll ? 'أخذ عينة من هذا الرول' : 'إضافة هذه التوليفة إلى الكتالوج';
+    document.getElementById('sampleSourceModeWrap').style.display = isRoll ? 'none' : 'block';
+    document.getElementById('smSourceMode').value = isRoll ? 'roll-crop' : 'design-full';
+
+    let desCode = '-', cwCode = '-', suggested = `SW-${state.catalog.swatches.length + 1}`;
+    if (isRoll) {
+      const resolved = resolveRollAppearance(state, cfg.galleryRollId);
+      desCode = resolved.primaryZone?.design?.code || '-';
+      cwCode = resolved.primaryZone?.colorway?.code || '-';
+      suggested = `${cwCode}-${String(state.catalog.swatches.length + 1).padStart(2, '0')}`;
+    } else {
+      const ref = resolveDesignAndColorway(state, cfg.designId, cfg.colorwayId);
+      desCode = ref.design?.code || '-'; cwCode = ref.colorway?.code || '-';
+      suggested = `${cwCode}-${String(state.catalog.swatches.length + 1).padStart(2, '0')}`;
+    }
+    document.getElementById('smDesCode').value = desCode;
+    document.getElementById('smCwCode').value = cwCode;
+    document.getElementById('smCode').value = suggested;
+
+    const pgSel = document.getElementById('smTargetPage');
+    pgSel.innerHTML = `<option value="__new__">+ إنشاء صفحة منتج جديدة</option>` +
+      state.catalog.pages.filter(p => p.type === 'swatch').map(p => `<option value="${p.id}">استبدال في: ${p.title}</option>`).join('');
+
+    modal.classList.add('open');
+    await updateSampleModalPreview();
+  }
+
+  async function updateSampleModalPreview() {
+    if (!sampleModalCtx) return;
+    const srcC = document.getElementById('sampleSourceCanvas');
+    const prvC = document.getElementById('samplePreviewCanvas');
+    const sctx = srcC.getContext('2d'), pctx = prvC.getContext('2d');
+    const u = Math.max(0, +document.getElementById('smU').value || 0);
+    const v = Math.max(0, +document.getElementById('smV').value || 0);
+    const w = Math.max(1, +document.getElementById('smW').value || 40);
+    const h = Math.max(1, +document.getElementById('smH').value || 40);
+    const srcMode = sampleModalCtx.mode === 'roll' ? 'roll-crop' : document.getElementById('smSourceMode').value;
+    document.getElementById('sampleCropInputs').style.display = srcMode === 'roll-crop' ? 'block' : 'none';
+
+    const noteEl = document.getElementById('smValidationNote');
+    if (srcMode === 'roll-crop') {
+      const rId = sampleModalCtx.galleryRollId || selectedGalleryRollId;
+      const resolved = resolveRollAppearance(state, rId);
+      const valid = u + w <= resolved.widthCm && v + h <= resolved.lengthCm;
+      noteEl.className = valid ? 'note' : 'note warn';
+      noteEl.textContent = valid
+        ? `الحدود سليمة: u من ${u} إلى ${u + w} سم | v من ${v} إلى ${v + h} سم (من أصل ${resolved.widthCm}×${resolved.lengthCm} سم).`
+        : `تحذير: مستطيل القص يتجاوز حدود الرول (${resolved.widthCm}×${resolved.lengthCm} سم).`;
+
+      const winW = resolved.widthCm, winH = Math.max(200, h * 3), winV = Math.max(0, v - h);
+      const fullSurf = await renderRollRegion(resolved, { u: 0, v: winV, w: winW, h: winH }, { w: 320, h: 320 });
+      sctx.clearRect(0, 0, srcC.width, srcC.height); sctx.drawImage(fullSurf, 0, 0, srcC.width, srcC.height);
+      const rx = (u / winW) * srcC.width, ry = ((v - winV) / winH) * srcC.height;
+      const rw = (w / winW) * srcC.width, rh = (h / winH) * srcC.height;
+      sctx.strokeStyle = '#ff4d4d'; sctx.lineWidth = 2; sctx.strokeRect(rx, ry, rw, rh);
+
+      const cropSurf = await renderRollRegion(resolved, { u, v, w, h }, { w: 180, h: 180 });
+      pctx.clearRect(0, 0, prvC.width, prvC.height); pctx.drawImage(cropSurf, 0, 0, prvC.width, prvC.height);
+    } else {
+      const ref = resolveDesignAndColorway(state, sampleModalCtx.designId, sampleModalCtx.colorwayId);
+      const tex = ref.ok ? await renderTextureCanvas(ref.design, ref.colorway.id) : null;
+      sctx.clearRect(0, 0, srcC.width, srcC.height); pctx.clearRect(0, 0, prvC.width, prvC.height);
+      if (tex) { sctx.drawImage(tex, 0, 0, srcC.width, srcC.height); pctx.drawImage(tex, 0, 0, prvC.width, prvC.height); }
+      noteEl.className = 'note'; noteEl.textContent = 'سيتم حفظ التصميم كاملًا مع لقطة مثبّتة.';
+    }
+  }
+
+  ['smU', 'smV', 'smW', 'smH', 'smSourceMode'].forEach(id => document.getElementById(id).oninput = updateSampleModalPreview);
+  document.getElementById('sampleModalClose').onclick = () => document.getElementById('sampleModal').classList.remove('open');
+
+  document.getElementById('smConfirmBtn').onclick = async () => {
+    try {
+      const srcMode = sampleModalCtx.mode === 'roll' ? 'roll-crop' : document.getElementById('smSourceMode').value;
+      const rId = sampleModalCtx.galleryRollId || selectedGalleryRollId;
+      const u = Math.max(0, +document.getElementById('smU').value || 0);
+      const v = Math.max(0, +document.getElementById('smV').value || 0);
+      const w = Math.max(1, +document.getElementById('smW').value || 40);
+      const h = Math.max(1, +document.getElementById('smH').value || 40);
+      const code = document.getElementById('smCode').value.trim() || `SW-${state.catalog.swatches.length + 1}`;
+      const dest = document.getElementById('smDest').value;
+
+      let designId = sampleModalCtx.designId, colorwayId = sampleModalCtx.colorwayId;
+      if (srcMode === 'roll-crop') {
+        const res = resolveRollAppearance(state, rId);
+        if (u + w > res.widthCm || v + h > res.lengthCm) return toast('مستطيل القص خارج حدود الرول', true);
+        designId = res.primaryZone?.designId || getActiveDesign().id;
+        colorwayId = res.primaryZone?.colorwayId || getActiveDesign().activeColorwayId;
+      }
+
+      const snap = await createSwatchSnapshot({ project: state, sourceType: srcMode, galleryRollId: rId, designId, colorwayId, cutU: u, cutV: v, wCm: w, hCm: h });
+      pushUndo();
+      const sw = {
+        id: uid('sw'), code, sourceType: srcMode, galleryRollId: srcMode === 'roll-crop' ? rId : null,
+        designId, colorwayId, cutU: u, cutV: v, w, h,
+        x: 6 + (state.catalog.swatches.length % 2) * 26, y: 6 + Math.floor(state.catalog.swatches.length / 2) * 26,
+        onBoard: dest === 'board' || dest === 'both',
+        snapshotDataUrl: snap.snapshotDataUrl, sourceZones: snap.sourceZones, capturedAt: snap.capturedAt
+      };
+      state.catalog.swatches.push(sw);
+      selectedSwatchId = sw.id;
+
+      if (dest === 'book' || dest === 'both') {
+        const targetPage = document.getElementById('smTargetPage').value;
+        if (targetPage === '__new__') {
+          state.catalog.pages.push({ id: uid('pg'), type: 'swatch', title: `عينة ${code}`, swatchId: sw.id });
+        } else {
+          const pg = state.catalog.pages.find(p => p.id === targetPage);
+          if (pg) { pg.swatchId = sw.id; pg.title = `عينة ${code}`; }
+        }
+      }
+      document.getElementById('sampleModal').classList.remove('open');
+      toast(`تمت إضافة العينة ${code} وتثبيت لقطة مظهرها`);
+      renderAll();
+    } catch (err) { toast(err.message, true); }
+  };
+
+  /* Refresh Sample Modal */
+  let refreshTargetSw = null, refreshPendingSnap = null;
+  async function openRefreshModal(sw) {
+    refreshTargetSw = sw;
+    const oldC = document.getElementById('rfOldCanvas'), newC = document.getElementById('rfNewCanvas');
+    const oldImg = await renderSwatchCanvas(sw, { w: 220, h: 220 }, state);
+    oldC.getContext('2d').clearRect(0, 0, 220, 220);
+    if (oldImg) oldC.getContext('2d').drawImage(oldImg, 0, 0, 220, 220);
+
+    refreshPendingSnap = await createSwatchSnapshot({
+      project: state, sourceType: sw.sourceType, galleryRollId: sw.galleryRollId,
+      designId: sw.designId, colorwayId: sw.colorwayId, cutU: sw.cutU, cutV: sw.cutV, wCm: sw.w, hCm: sw.h
+    });
+    const newImg = await loadImage(refreshPendingSnap.snapshotDataUrl);
+    newC.getContext('2d').clearRect(0, 0, 220, 220);
+    if (newImg) newC.getContext('2d').drawImage(newImg, 0, 0, 220, 220);
+
+    document.getElementById('rfInfo').textContent = `سيتم استبدال اللقطة المثبّتة للعينة ${sw.code} في البورد والكتاب معًا.`;
+    document.getElementById('refreshModal').classList.add('open');
+  }
+  document.getElementById('refreshModalClose').onclick = () => document.getElementById('refreshModal').classList.remove('open');
+  document.getElementById('rfCancelBtn').onclick = () => document.getElementById('refreshModal').classList.remove('open');
+  document.getElementById('rfConfirmBtn').onclick = () => {
+    if (!refreshTargetSw || !refreshPendingSnap) return;
+    pushUndo();
+    refreshTargetSw.snapshotDataUrl = refreshPendingSnap.snapshotDataUrl;
+    refreshTargetSw.sourceZones = refreshPendingSnap.sourceZones;
+    refreshTargetSw.capturedAt = refreshPendingSnap.capturedAt;
+    document.getElementById('refreshModal').classList.remove('open');
+    toast(`تم تحديث العينة ${refreshTargetSw.code} في الوجهتين`);
+    renderAll();
+  };
+
+  /* =========================================================
+     Canvas Interactions
+     ========================================================= */
+  let draggingHandle = -1, paintingMask = false;
+  function getCanvasPos(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * (canvas.width / r.width), y: (e.clientY - r.top) * (canvas.height / r.height) };
+  }
+  canvas.addEventListener('pointerdown', e => {
+    const p = getCanvasPos(e); const d = getActiveDesign();
+    if (currentStage === 'source' && sourceTransform) {
+      for (let i = 0; i < 4; i++) {
+        const px = sourceTransform.ox + d.perspectivePts[i].x * sourceTransform.scale;
+        const py = sourceTransform.oy + d.perspectivePts[i].y * sourceTransform.scale;
+        if (Math.hypot(p.x - px, p.y - py) < 16) { draggingHandle = i; pushUndo(); return; }
+      }
+    } else if (currentStage === 'colors' && colorEditRect && activeMaskId) {
+      paintingMask = true; pushUndo(); paintMaskAt(p, d);
+    }
+  });
+  canvas.addEventListener('pointermove', e => {
+    const p = getCanvasPos(e); const d = getActiveDesign();
+    if (draggingHandle >= 0 && sourceTransform) {
+      d.perspectivePts[draggingHandle] = {
+        x: Math.round(clamp((p.x - sourceTransform.ox) / sourceTransform.scale, 0, sourceTransform.imgW)),
+        y: Math.round(clamp((p.y - sourceTransform.oy) / sourceTransform.scale, 0, sourceTransform.imgH))
+      };
+      render();
+    } else if (paintingMask && colorEditRect) paintMaskAt(p, d);
+  });
+  window.addEventListener('pointerup', () => {
+    if (draggingHandle >= 0) {
+      const d = getActiveDesign();
+      if (!isQuadConvex(d.perspectivePts) || polygonArea(d.perspectivePts) < 100) toast('النقاط الأربع متقاطعة أو منعدمة المساحة', true);
+      draggingHandle = -1;
+    }
+    paintingMask = false;
+  });
+
+  function paintMaskAt(p, d) {
+    const m = d.masks.find(x => x.id === activeMaskId);
+    if (!m || m.locked) return;
+    const mx = Math.floor(((p.x - colorEditRect.x) / colorEditRect.w) * m.w);
+    const my = Math.floor(((p.y - colorEditRect.y) / colorEditRect.h) * m.h);
+    if (mx < 0 || my < 0 || mx >= m.w || my >= m.h) return;
+    const cov = decodeMask(m.data, m.w * m.h);
+    const val = maskBrushMode === 'erase' ? 0 : 255;
+    for (let dy = -brushRadius; dy <= brushRadius; dy++) for (let dx = -brushRadius; dx <= brushRadius; dx++) {
+      if (dx * dx + dy * dy > brushRadius * brushRadius) continue;
+      const xx = mx + dx, yy = my + dy;
+      if (xx >= 0 && yy >= 0 && xx < m.w && yy < m.h) cov[yy * m.w + xx] = val;
+    }
+    m.data = encodeMask(cov);
+    let cnt = 0; for (let i = 0; i < cov.length; i++) if (cov[i] > 127) cnt++;
+    m.areaPct = ((cnt / cov.length) * 100).toFixed(1);
+    invalidateCaches(); render();
+  }
+
+  /* =========================================================
+     Isolated Validation, Migration & Pre-Commit Staging Render
+     ========================================================= */
+  async function validateAndMigrateProject(raw) {
+    const parsed = JSON.parse(JSON.stringify(raw));
+    if (!parsed || typeof parsed !== 'object') throw Error('بنية الملف غير صالحة');
+    if (!parsed.version) parsed.version = '1.0';
+    if (!['1.0', '2.0', '2.1'].includes(String(parsed.version))) throw Error(`إصدار المشروع (${parsed.version}) غير مدعوم`);
+    if (!Array.isArray(parsed.designs) || !parsed.designs.length) throw Error('قسم التصاميم مفقود أو فارغ');
+    if (!parsed.roll || !Array.isArray(parsed.roll.zones)) throw Error('قسم الرول ومناطقه مفقود');
+    if (!parsed.catalog || !Array.isArray(parsed.catalog.swatches) || !Array.isArray(parsed.catalog.pages)) throw Error('قسم الكتالوج والعينات والصفحات مفقود');
+
+    const room = parsed.room;
+    if (!room) throw Error('قسم الغرفة مفقود');
+    if (![room.widthCm, room.depthCm].every(n => Number.isFinite(n) && n > 0))
+      throw Error('أبعاد الغرفة غير صالحة');
+    if (!Array.isArray(room.corners) || room.corners.length !== 4 ||
+        !room.corners.every(p => p && Number.isFinite(p.x) && Number.isFinite(p.y)) ||
+        !isQuadConvex(room.corners) || Math.abs(polygonArea(room.corners)) < 1)
+      throw Error('زوايا الغرفة غير صالحة');
+    if (room.hallMode && ![room.pieceWCm, room.pieceHCm].every(n => Number.isFinite(n) && n > 0))
+      throw Error('مقاس قطع القاعة غير صالح');
+
+    const desMap = new Map();
+    const cwIds = new Set();
+    for (const d of parsed.designs) {
+      if (!d.id || desMap.has(d.id)) throw Error(`معرّف تصميم مكرر أو مفقود: ${d.name || ''}`);
+      if (!(d.widthCm > 0 && d.heightCm > 0)) throw Error(`أبعاد غير صالحة للتصميم ${d.name}`);
+      if (!Array.isArray(d.colorways) || !d.colorways.length) throw Error(`التصميم ${d.name} بلا توليفات`);
+      if (!d.srcDataUrl || typeof d.srcDataUrl !== 'string') throw Error(`صورة التصميم "${d.name}" فارغة أو مفقودة`);
+      await loadImage(d.srcDataUrl);
+      const dCwSet = new Set();
+      for (const cw of d.colorways) {
+        if (!cw.id || cwIds.has(cw.id)) throw Error(`معرّف توليفة مكرر: ${cw.code || ''}`);
+        cwIds.add(cw.id); dCwSet.add(cw.id);
+      }
+      desMap.set(d.id, dCwSet);
+    }
+    for (const z of parsed.roll.zones) {
+      const dCws = desMap.get(z.designId);
+      if (!dCws) throw Error(`المنطقة "${z.name}" تشير إلى تصميم مفقود`);
+      if (!dCws.has(z.colorwayId)) throw Error(`المنطقة "${z.name}" تشير إلى توليفة لا تنتمي لتصميمها`);
+    }
+    // Migrate gallery rolls if missing overrides
+    if (parsed.gallery && Array.isArray(parsed.gallery.rolls)) {
+      for (const r of parsed.gallery.rolls) {
+        if (!r.zoneOverrides) r.zoneOverrides = {};
+        for (const [zid, ov] of Object.entries(r.zoneOverrides)) {
+          const dCws = desMap.get(ov.designId);
+          if (!dCws || !dCws.has(ov.colorwayId)) throw Error(`الرول "${r.name}" يحتوي توليفة غير تابعة لتصميمها في المنطقة ${zid}`);
+        }
+      }
+    }
+    for (const sw of parsed.catalog.swatches) {
+      const dCws = desMap.get(sw.designId);
+      if (!dCws) throw Error(`العينة ${sw.code} تشير إلى تصميم مفقود`);
+      if (!dCws.has(sw.colorwayId)) throw Error(`العينة ${sw.code} تشير إلى توليفة لا تنتمي لتصميمها`);
+      if (sw.snapshotDataUrl) await loadImage(sw.snapshotDataUrl);
+    }
+
+    // Isolated pre-commit render verification (never mutates active state or tileCache)
+    const stagedCache = new Map();
+    const offGallery = document.createElement('canvas'); offGallery.width = 320; offGallery.height = 180;
+    await drawGalleryStage(offGallery.getContext('2d'), 320, 180, 'export', parsed, { cache: stagedCache, cacheScope: 'staging', fresh: true });
+    const offBoard = document.createElement('canvas'); offBoard.width = 300; offBoard.height = 450;
+    await drawBoardStage(offBoard.getContext('2d'), 300, 450, 'export', parsed, { cache: stagedCache, cacheScope: 'staging', fresh: true });
+    const offBook = document.createElement('div');
+    await renderBookHTML(parsed, offBook, { cache: stagedCache, cacheScope: 'staging', fresh: true });
+
+    parsed.version = PROJECT_FORMAT_VERSION;
+    return parsed;
+  }
+
+  /* =========================================================
+     Top Bar Actions
+     ========================================================= */
+  document.querySelectorAll('#stageNav .stage-btn').forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll('#stageNav .stage-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active'); currentStage = btn.dataset.stage;
+      const hints = {
+        source: 'المصدر والقص وتصحيح المنظور',
+        colors: 'محرر الألوان والخيوط والأقنعة',
+        roll: 'الرول المرجعي (u=عرض، v=طول)',
+        gallery: 'معرض الرولات (كل رول بتوليفته المستقلة)',
+        room: 'الغرفة والقاعة بمنظور عكسي وشرائح فرش فعلية',
+        catalog: 'بورد العينات والكتاب القابل للطباعة'
+      };
+      document.getElementById('stageHint').textContent = hints[currentStage];
+      renderAll();
+    };
+  });
+
+  document.getElementById('chkNeutralLight').onchange = e => { neutralLight = e.target.checked; render(); };
+  document.getElementById('btnNewProject').onclick = () => {
+    pushUndo(); state = makeDefaultProject(); selectedGalleryRollId = state.gallery.rolls[0]?.id; selectedSwatchId = null; invalidateCaches();
+    buildAutoMasks(getActiveDesign(), 4).then(() => { toast('تم إنشاء مشروع جديد'); renderAll(); });
+  };
+  document.getElementById('btnUploadDesign').onclick = () => document.getElementById('hiddenFile').click();
+  document.getElementById('hiddenFile').onchange = e => {
+    const file = e.target.files[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const img = await loadImage(reader.result);
+        pushUndo();
+        const nd = {
+          id: uid('des'), name: file.name.replace(/\.[^.]+$/, ''), code: `D-${state.designs.length + 1}`,
+          type: 'repeat', srcDataUrl: reader.result, naturalW: img.width, naturalH: img.height,
+          widthCm: 80, heightCm: +(80 * (img.height / img.width)).toFixed(1), estimatedSize: true,
+          pileDir: 'up', crop: { x: 0, y: 0, w: img.width, h: img.height }, rotationDeg: 0,
+          perspectivePts: [{ x: 0, y: 0 }, { x: img.width, y: 0 }, { x: img.width, y: img.height }, { x: 0, y: img.height }],
+          renderMode: 'flat', weaveStrength: 0.35, masks: [],
+          colorways: [{ id: uid('col'), name: 'توليفة ١', code: 'CW-01', assignments: {}, version: 1 }]
+        };
+        nd.activeColorwayId = nd.colorways[0].id;
+        state.designs.push(nd); state.activeDesignId = nd.id;
+        await buildAutoMasks(nd, 4); toast(`تم رفع ${file.name}`); renderAll();
+      } catch { toast('تعذر قراءة الصورة', true); }
+    };
+    reader.readAsDataURL(file); e.target.value = '';
+  };
+
+  document.getElementById('btnUndo').onclick = () => { if (!undoStack.length) return; redoStack.push(JSON.stringify(state)); state = JSON.parse(undoStack.pop()); invalidateCaches(); renderAll(); };
+  document.getElementById('btnRedo').onclick = () => { if (!redoStack.length) return; undoStack.push(JSON.stringify(state)); state = JSON.parse(redoStack.pop()); invalidateCaches(); renderAll(); };
+  document.getElementById('btnZoomIn').onclick = () => { viewZoom = clamp(viewZoom + 0.15, 0.4, 3); render(); };
+  document.getElementById('btnZoomOut').onclick = () => { viewZoom = clamp(viewZoom - 0.15, 0.4, 3); render(); };
+  document.getElementById('btnZoomReset').onclick = () => { viewZoom = 1; render(); };
+  document.getElementById('btnDrawer').onclick = () => document.getElementById('propsPanel').classList.toggle('open');
+
+  document.getElementById('btnQuickExport').onclick = async () => {
+    try {
+      if (currentStage === 'catalog' && catalogViewMode === 'book') { await prepareAndPrintBook(); return; }
+      const isBoard = currentStage === 'catalog' && catalogViewMode === 'board';
+      const snap = JSON.parse(JSON.stringify(state));
+      const w = isBoard ? Math.round(snap.catalog.boardW * 20) : 1920;
+      const h = isBoard ? Math.round(snap.catalog.boardH * 20) : 1080;
+      const blob = await renderExport(w, h, async (ec, ew, eh) => {
+        if (isBoard) await drawBoardStage(ec, ew, eh, 'export', snap);
+        else if (currentStage === 'roll') await drawRollStage(ec, ew, eh);
+        else if (currentStage === 'gallery') await drawGalleryStage(ec, ew, eh, 'export', snap);
+        else if (currentStage === 'room') await drawRoomStage(ec, ew, eh);
+        else { const tex = await renderTextureCanvas(getActiveDesign(snap), getActiveDesign(snap).activeColorwayId, { fresh: true }); if (tex) ec.drawImage(tex, 0, 0, ew, eh); }
+      }, 'image/png');
+      downloadBlob(blob, `carpet-studio-${currentStage}-${w}x${h}.png`);
+      toast(`تم التصدير بأبعاد ${w}×${h} px`);
+    } catch (err) { toast(err.message, true); }
+  };
+
+  document.getElementById('btnExportProject').onclick = () => {
+    downloadBlob(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }), `carpet-project-v2.1-${Date.now()}.json`);
+    toast('تم تصدير نسخة المشروع');
+  };
+  document.getElementById('btnImportProject').onclick = () => document.getElementById('hiddenJson').click();
+  document.getElementById('hiddenJson').onchange = async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file || importing) return;
+    importing = true;
+    const app = document.querySelector('.app');
+    app.inert = true;
+    const previous = state;
+    const selection = [selectedGalleryRollId, selectedSwatchId, activeMaskId, activeRollZoneId, pendingRepeatChoice];
+    ++saveEpoch;
+    clearTimeout(saveTimer);
+    let checkpointSaved = false;
+    try {
+      await pendingAutoSave;
+      await saveToDB(previous);
+      checkpointSaved = true;
+      const candidate = await validateAndMigrateProject(JSON.parse(await file.text()));
+      // A completed staging write must not change the project loaded at boot.
+      await saveToDB(candidate, 'pending-import', false);
+      state = candidate;
+      selectedGalleryRollId = candidate.gallery.rolls[0]?.id || null;
+      selectedSwatchId = candidate.catalog.swatches[0]?.id || null;
+      activeMaskId = getActiveDesign().masks[0]?.id || null;
+      activeRollZoneId = candidate.roll.zones[0]?.id || null;
+      pendingRepeatChoice = null;
+      invalidateCaches();
+      await renderAll();
+      // Commit data, pointer and staging cleanup in one transaction.
+      await saveToDB(candidate);
+      toast('تم استيراد المشروع وحفظه');
+    } catch (err) {
+      state = previous;
+      [selectedGalleryRollId, selectedSwatchId, activeMaskId, activeRollZoneId, pendingRepeatChoice] = selection;
+      invalidateCaches();
+      await renderAll().catch(() => {});
+      const verified = checkpointSaved && JSON.stringify(await loadFromDB()) === JSON.stringify(previous);
+      toast((verified ? 'بقي المشروع السابق محفوظًا: ' : 'تعذر التحقق من حفظ المشروع السابق: ') + err.message, true);
+    } finally {
+      app.inert = false;
+      importing = false;
+    }
+  };
+
+  document.getElementById('btnExportFloorPulse').onclick = async () => {
+    const d = getActiveDesign(); const cw = getColorway(d, d.activeColorwayId);
+    const tex = await renderTextureCanvas(d, cw.id, { fresh: true });
+    const pkg = {
+      format: 'FloorPulse-Exchange-v2.1',
+      code: `${d.code}-${cw.code}`,
+      productType: d.type,
+      unitSizeCm: { w: d.widthCm, h: d.heightCm },
+      rollSizeCm: { w: state.roll.widthCm, h: state.roll.lengthCm },
+      texturePngDataUrl: tex ? tex.toDataURL('image/png') : d.srcDataUrl
+    };
+    downloadBlob(new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' }), `FloorPulse-${pkg.code}.json`);
+    toast('تم تنزيل حزمة FloorPulse');
+  };
+
+  (async () => {
+    const saved = await loadFromDB();
+    state = saved || makeDefaultProject();
+    if (!saved) await buildAutoMasks(getActiveDesign(), 4);
+    selectedGalleryRollId = state.gallery.rolls[0]?.id || null;
+    selectedSwatchId = state.catalog.swatches[0]?.id || null;
+    activeMaskId = getActiveDesign().masks[0]?.id || null;
+    await renderAll();
+  })();
+})();
+</script>
+</body>
+</html>
