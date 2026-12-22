@@ -2,10 +2,17 @@ import {
   GALLERY_LIMITS,
   clampNumber,
   computeRollUvMetrics,
+  applyRollRepeatUpdate,
+  applyRollOrientationUpdate,
+  computeGalleryRowLayout,
   surfacePointOnCylinder,
   resolveGalleryRollIdentity,
   sanitizeCustomRollSku,
-  createGalleryRollSlot
+  createGalleryRollSlot,
+  kelvinToRgbTint,
+  computePhysicalWeaveFrequency,
+  buildPileWeaveTileData,
+  applyContrastAndSharpen
 } from './rollGalleryMath.js';
 
 import {
@@ -278,6 +285,8 @@ import { makeQrSvg } from './qrHelper.js';
   let redoStack = [];
   const imageCache = new Map();
   const tileCache = new Map();
+  const galleryBandCache = new Map();
+  let cachedPileTile = null;
 
   let maskOverlayVisible = true;
   let maskBrushMode = 'add';
@@ -537,7 +546,7 @@ import { makeQrSvg } from './qrHelper.js';
   }
   function getActiveDesign(proj = state) { return proj.designs.find(d => d.id === proj.activeDesignId) || proj.designs[0]; }
   function getColorway(d, id) { return d.colorways.find(c => c.id === id) || d.colorways[0]; }
-  function invalidateCaches() { tileCache.clear(); }
+  function invalidateCaches() { tileCache.clear(); galleryBandCache.clear(); }
 
   /* =========================================================
      Image Loading, Masking (OKLab K-Means++) & Textures
@@ -717,12 +726,33 @@ import { makeQrSvg } from './qrHelper.js';
     return out;
   }
 
+  function getRotatedTileCanvas(src, deg) {
+    const norm = ((Number(deg) || 0) % 360 + 360) % 360;
+    const rot = norm === 90 ? 90 : norm === 180 ? 180 : norm === 270 ? 270 : 0;
+    if (rot === 0 || !src) return src;
+    const swap = rot === 90 || rot === 270;
+    const w = src.naturalWidth || src.width || 1;
+    const h = src.naturalHeight || src.height || 1;
+    const rotC = document.createElement('canvas');
+    rotC.width = swap ? h : w;
+    rotC.height = swap ? w : h;
+    const rcx = rotC.getContext('2d');
+    rcx.imageSmoothingEnabled = true;
+    rcx.imageSmoothingQuality = 'high';
+    rcx.translate(rotC.width / 2, rotC.height / 2);
+    rcx.rotate((rot * Math.PI) / 180);
+    rcx.drawImage(src, -w / 2, -h / 2);
+    return rotC;
+  }
+
   async function renderRollRegion(rollOrResolved, rectCm, targetPx, options = {}) {
     const project = options.project || state;
     const out = document.createElement('canvas');
     out.width = Math.max(1, Math.round(targetPx.w));
     out.height = Math.max(1, Math.round(targetPx.h));
     const c = out.getContext('2d');
+    c.imageSmoothingEnabled = true;
+    c.imageSmoothingQuality = 'high';
     c.fillStyle = '#181c24';
     c.fillRect(0, 0, out.width, out.height);
 
@@ -731,27 +761,16 @@ import { makeQrSvg } from './qrHelper.js';
       const img = await loadImage(rollOrResolved.customDataUrl);
       if (!img) return out;
       const uv = rollOrResolved.uv || computeRollUvMetrics(rollOrResolved.galleryRoll || {});
-      const repWcm = Math.max(5, uv.effectiveRepeatWidthM * 100);
-      const repLcm = Math.max(5, uv.effectiveRepeatLengthM * 100);
-
-      let tile = img;
-      if (uv.isRotated90) {
-        const rotC = document.createElement('canvas');
-        rotC.width = img.height;
-        rotC.height = img.width;
-        const rcx = rotC.getContext('2d');
-        rcx.translate(rotC.width / 2, rotC.height / 2);
-        rcx.rotate(Math.PI / 2);
-        rcx.drawImage(img, -img.width / 2, -img.height / 2);
-        tile = rotC;
-      }
+      const repVcm = Math.max(5, uv.effectiveRepeatWidthM * 100);
+      const repUcm = Math.max(5, uv.effectiveRepeatLengthM * 100);
+      const tile = getRotatedTileCanvas(img, uv.orientationDeg || 0);
 
       const sx = out.width / Math.max(1, rectCm.w);
       const sy = out.height / Math.max(1, rectCm.h);
       c.save();
       c.scale(sx, sy);
       c.translate(-rectCm.u, -rectCm.v);
-      fillRollZone(c, tile, { x: 0, y: 0, w: rectCm.u + rectCm.w + repWcm, h: rectCm.v + rectCm.h + repLcm }, repLcm, repWcm, 0, 0);
+      fillRollZone(c, tile, { x: 0, y: 0, w: rectCm.u + rectCm.w + repUcm, h: rectCm.v + rectCm.h + repVcm }, repUcm, repVcm, 0, 0);
       c.restore();
       return out;
     }
@@ -772,22 +791,24 @@ import { makeQrSvg } from './qrHelper.js';
         c.fillRect(z.x, z.y, z.w, z.h);
         continue;
       }
-      const tile = await renderTextureCanvas(ref.design, ref.colorway.id, options);
-      if (!tile) continue;
+      const rawTile = await renderTextureCanvas(ref.design, ref.colorway.id, options);
+      if (!rawTile) continue;
       if (ref.design.type === 'rug') {
-        c.drawImage(tile, z.x, z.y, z.w, z.h);
+        c.drawImage(rawTile, z.x, z.y, z.w, z.h);
       } else {
         const isPrimary = rollOrResolved.targetZoneId && z.id === rollOrResolved.targetZoneId;
-        const swap = isPrimary && uvOverride ? uvOverride.isRotated90 : ((z.rotDeg || 0) % 180) !== 0;
-        let repW = swap ? z.repeatHCm : z.repeatWCm;
-        let repH = swap ? z.repeatWCm : z.repeatHCm;
+        const rotDeg = isPrimary && uvOverride ? (uvOverride.orientationDeg || 0) : (z.rotDeg || 0);
+        const tile = getRotatedTileCanvas(rawTile, rotDeg);
+        const swap = isPrimary && uvOverride ? uvOverride.isRotated90 : ((rotDeg % 180) !== 0);
+        let repU = swap ? z.repeatWCm : z.repeatHCm;
+        let repV = swap ? z.repeatHCm : z.repeatWCm;
         if (isPrimary && uvOverride) {
-          repW = uvOverride.effectiveRepeatLengthM * 100;
-          repH = uvOverride.effectiveRepeatWidthM * 100;
+          repU = uvOverride.effectiveRepeatLengthM * 100;
+          repV = uvOverride.effectiveRepeatWidthM * 100;
         }
         const offX = z.anchor === 'zone' ? z.x + (z.offsetX || 0) : (z.offsetX || 0);
         const offY = z.anchor === 'zone' ? z.y + (z.offsetY || 0) : (z.offsetY || 0);
-        fillRollZone(c, tile, z, repW, repH, offX, offY);
+        fillRollZone(c, tile, z, repU, repV, offX, offY);
       }
     }
     c.restore();
@@ -1152,182 +1173,1002 @@ import { makeQrSvg } from './qrHelper.js';
     c.fillText(`المرجع الموحد: u (عرض الخامة) = ${r.widthCm} سم  ·  v (طول الخامة المتاح) = ${r.lengthCm} سم`, 18, 22);
   }
 
+  /* =========================================================
+     Photorealistic Cylindrical Roll Gallery Engine (Canvas 2D)
+     - Zero-distortion physical UV mapping (X = arc v cm, Y = height u cm)
+     - Full-resolution cached band sampling (no 104px strip cap, no 380px squash)
+     - True 3D perspective curvature, studio lighting, pile microtexture & spiral caps
+     - Unified preview & high-res export pipeline
+     ========================================================= */
+  function getGalleryPileTile() {
+    if (!cachedPileTile) {
+      cachedPileTile = {
+        metrics: computePhysicalWeaveFrequency('cut_pile', 1.0),
+        data: buildPileWeaveTileData({
+          pileType: 'cut_pile',
+          pileDirectionDeg: 12,
+          roughness: 0.86,
+          sheen: 0.18,
+          surfaceVariation: 0.24
+        }, 64)
+      };
+    }
+    return cachedPileTile;
+  }
+
+  function extractGalleryBandBuffer(tileCanvas, rotDeg, maxDim, contrast, preserveColor) {
+    const rot = getRotatedTileCanvas(tileCanvas, rotDeg);
+    const srcW = rot.naturalWidth || rot.width || 1;
+    const srcH = rot.naturalHeight || rot.height || 1;
+    const scale = Math.min(1, maxDim / Math.max(srcW, srcH, 1));
+    const dw = Math.max(8, Math.round(srcW * scale));
+    const dh = Math.max(8, Math.round(srcH * scale));
+    const cv = document.createElement('canvas');
+    cv.width = dw;
+    cv.height = dh;
+    const cx = cv.getContext('2d');
+    cx.imageSmoothingEnabled = true;
+    cx.imageSmoothingQuality = 'high';
+    cx.drawImage(rot, 0, 0, dw, dh);
+    if (!preserveColor) {
+      applyContrastAndSharpen(cx, dw, dh, contrast, 0.18);
+    }
+    return {
+      canvas: cv,
+      w: dw,
+      h: dh,
+      data: cx.getImageData(0, 0, dw, dh).data
+    };
+  }
+
+  async function buildGalleryRollBands(resolved, uv, maxDim, contrast, preserveColor, opts = {}) {
+    const project = opts.project || state;
+    const heightCm = uv.heightM * 100;
+    const cacheKey = `${resolved.signature}|h${heightCm.toFixed(1)}|o${uv.orientationDeg}|rw${uv.effectiveRepeatWidthM.toFixed(3)}|rl${uv.effectiveRepeatLengthM.toFixed(3)}|d${maxDim}|c${contrast.toFixed(2)}|p${preserveColor ? 1 : 0}`;
+    if (!opts.fresh && galleryBandCache.has(cacheKey)) {
+      return galleryBandCache.get(cacheKey);
+    }
+
+    const bands = [];
+    if (resolved.isCustomUpload && resolved.customDataUrl) {
+      const img = await loadImage(resolved.customDataUrl);
+      if (img) {
+        const buf = extractGalleryBandBuffer(img, uv.orientationDeg || 0, maxDim, contrast, preserveColor);
+        bands.push({
+          y0Cm: 0,
+          y1Cm: heightCm,
+          repVCm: Math.max(10, uv.effectiveRepeatWidthM * 100),
+          repUCm: Math.max(10, uv.effectiveRepeatLengthM * 100),
+          offVCm: 0,
+          offUCm: 0,
+          isRug: false,
+          isPrimary: true,
+          ...buf
+        });
+      }
+    } else {
+      const zones = [...(resolved.zones || [])].sort((a, b) => (a.x || 0) - (b.x || 0));
+      const origTotal = Math.max(1, zones.reduce((acc, z) => Math.max(acc, (z.x || 0) + (z.w || 0)), 0));
+      const primaryZone = zones.find(z => z.id === resolved.targetZoneId) || zones.reduce((best, z) => (!best || z.w > best.w ? z : best), null);
+
+      // Compute vertical border adaptation so tall rolls (e.g. 5m) have NO black gap
+      // and short rolls (e.g. 2.2m) keep crisp proportional borders
+      const borderZones = zones.filter(z => z !== primaryZone);
+      const borderSumOrig = borderZones.reduce((acc, z) => acc + Math.max(0, z.w || 0), 0);
+      const maxBorderBudget = heightCm * 0.36;
+      const borderScale = borderSumOrig > 0 && borderSumOrig > maxBorderBudget ? maxBorderBudget / borderSumOrig : 1;
+
+      const mapped = [];
+      if (zones.length === 1 || !primaryZone) {
+        for (const z of zones) {
+          const y0 = ((z.x || 0) / origTotal) * heightCm;
+          const y1 = (((z.x || 0) + (z.w || 0)) / origTotal) * heightCm;
+          mapped.push({ z, y0, y1, isPrimary: z === primaryZone });
+        }
+      } else {
+        const leftBorders = zones.filter(z => z !== primaryZone && (z.x || 0) < (primaryZone.x || 0));
+        const rightBorders = zones.filter(z => z !== primaryZone && (z.x || 0) > (primaryZone.x || 0));
+        let topCursor = 0;
+        for (const z of leftBorders) {
+          const bh = Math.max(4, (z.w || 20) * borderScale);
+          mapped.push({ z, y0: topCursor, y1: topCursor + bh, isPrimary: false });
+          topCursor += bh;
+        }
+        const botTotal = rightBorders.reduce((acc, z) => acc + Math.max(4, (z.w || 20) * borderScale), 0);
+        const midEnd = Math.max(topCursor + 10, heightCm - botTotal);
+        mapped.push({ z: primaryZone, y0: topCursor, y1: midEnd, isPrimary: true });
+        let botCursor = midEnd;
+        for (const z of rightBorders) {
+          const bh = Math.max(4, (z.w || 20) * borderScale);
+          mapped.push({ z, y0: botCursor, y1: Math.min(heightCm, botCursor + bh), isPrimary: false });
+          botCursor += bh;
+        }
+        if (mapped.length) mapped[mapped.length - 1].y1 = heightCm;
+      }
+
+      for (const entry of mapped) {
+        const { z, y0, y1, isPrimary } = entry;
+        const ref = resolveDesignAndColorway(project, z.designId, z.colorwayId);
+        if (!ref.ok) continue;
+        const rawTile = await renderTextureCanvas(ref.design, ref.colorway.id, { project, ...opts });
+        if (!rawTile) continue;
+        const rotDeg = isPrimary ? (uv.orientationDeg || 0) : (z.rotDeg || 0);
+        const buf = extractGalleryBandBuffer(rawTile, rotDeg, maxDim, contrast, preserveColor);
+        const swap = isPrimary ? uv.isRotated90 : (((rotDeg % 180) + 180) % 180 !== 0);
+        let repVCm = swap ? Math.max(10, z.repeatHCm || 40) : Math.max(10, z.repeatWCm || 80);
+        let repUCm = swap ? Math.max(10, z.repeatWCm || 80) : Math.max(10, z.repeatHCm || 40);
+        if (isPrimary) {
+          repVCm = Math.max(10, uv.effectiveRepeatWidthM * 100);
+          repUCm = Math.max(10, uv.effectiveRepeatLengthM * 100);
+        }
+        bands.push({
+          y0Cm: y0,
+          y1Cm: y1,
+          repVCm,
+          repUCm,
+          offVCm: z.offsetY || 0,
+          offUCm: z.anchor === 'zone' ? y0 + (z.offsetX || 0) : (z.offsetX || 0),
+          isRug: ref.design.type === 'rug',
+          isPrimary,
+          ...buf
+        });
+      }
+    }
+
+    if (galleryBandCache.size > 48) {
+      const oldestKey = galleryBandCache.keys().next().value;
+      galleryBandCache.delete(oldestKey);
+    }
+    galleryBandCache.set(cacheKey, bands);
+    return bands;
+  }
+
+  function sampleBilinearRgba(data, w, h, tx, ty, wrapX = true, wrapY = true) {
+    let sx = wrapX ? posMod(tx, w) : clamp(tx, 0, w - 1.001);
+    let sy = wrapY ? posMod(ty, h) : clamp(ty, 0, h - 1.001);
+    const x0 = Math.floor(sx);
+    const y0 = Math.floor(sy);
+    const x1 = wrapX ? (x0 + 1) % w : Math.min(w - 1, x0 + 1);
+    const y1 = wrapY ? (y0 + 1) % h : Math.min(h - 1, y0 + 1);
+    const fx = sx - x0;
+    const fy = sy - y0;
+    const i00 = (y0 * w + x0) * 4;
+    const i10 = (y0 * w + x1) * 4;
+    const i01 = (y1 * w + x0) * 4;
+    const i11 = (y1 * w + x1) * 4;
+    const w00 = (1 - fx) * (1 - fy);
+    const w10 = fx * (1 - fy);
+    const w01 = (1 - fx) * fy;
+    const w11 = fx * fy;
+    return [
+      data[i00] * w00 + data[i10] * w10 + data[i01] * w01 + data[i11] * w11,
+      data[i00 + 1] * w00 + data[i10 + 1] * w10 + data[i01 + 1] * w01 + data[i11 + 1] * w11,
+      data[i00 + 2] * w00 + data[i10 + 2] * w10 + data[i01 + 2] * w01 + data[i11 + 2] * w11
+    ];
+  }
+
+  function sampleGalleryBandsAt(bands, uCm, vCm, vSpanForRug = 160) {
+    if (!bands.length) return [60, 66, 78];
+    let band = bands[0];
+    for (let i = 0; i < bands.length; i++) {
+      if (uCm >= bands[i].y0Cm && uCm <= bands[i].y1Cm) {
+        band = bands[i];
+        break;
+      }
+      if (uCm > bands[i].y1Cm) band = bands[i];
+    }
+    const localU = uCm - band.offUCm;
+    const localV = vCm - band.offVCm;
+    if (band.isRug) {
+      const uNorm = (uCm - band.y0Cm) / Math.max(1, band.y1Cm - band.y0Cm);
+      const vNorm = posMod(localV, vSpanForRug) / Math.max(1, vSpanForRug);
+      return sampleBilinearRgba(band.data, band.w, band.h, vNorm * (band.w - 1), uNorm * (band.h - 1), true, false);
+    }
+    const tx = (posMod(localV, band.repVCm) / band.repVCm) * band.w;
+    const ty = (posMod(localU, band.repUCm) / band.repUCm) * band.h;
+    return sampleBilinearRgba(band.data, band.w, band.h, tx, ty, true, true);
+  }
+
+  function drawGalleryBackdrop(c, W, H, template, strictNeutral, plinthY, plinthH) {
+    if (strictNeutral) {
+      c.fillStyle = '#1b2029';
+      c.fillRect(0, 0, W, H);
+      c.fillStyle = '#252b36';
+      c.fillRect(0, plinthY, W, plinthH);
+      c.fillStyle = '#141820';
+      c.fillRect(0, plinthY + plinthH, W, H - plinthY - plinthH);
+      c.fillStyle = 'rgba(255,255,255,0.08)';
+      c.fillRect(0, plinthY, W, 1);
+      return;
+    }
+
+    if (template === 'bright') {
+      // Crisp contemporary daylight showroom
+      const wallG = c.createLinearGradient(0, 0, 0, plinthY);
+      wallG.addColorStop(0, '#dfe5ee');
+      wallG.addColorStop(0.62, '#eef2f6');
+      wallG.addColorStop(1, '#d3dae5');
+      c.fillStyle = wallG;
+      c.fillRect(0, 0, W, plinthY);
+
+      // Subtle architectural fluted wall panels
+      c.fillStyle = 'rgba(120, 134, 156, 0.065)';
+      const step = Math.max(18, Math.round(W / 38));
+      for (let x = 0; x < W; x += step) {
+        c.fillRect(x, 0, 2, plinthY);
+        c.fillStyle = 'rgba(255,255,255,0.28)';
+        c.fillRect(x + 2, 0, 2, plinthY);
+        c.fillStyle = 'rgba(120, 134, 156, 0.065)';
+      }
+
+      // Soft skylight overhead wash
+      const sky = c.createRadialGradient(W * 0.42, -H * 0.05, 10, W * 0.42, H * 0.25, W * 0.65);
+      sky.addColorStop(0, 'rgba(255,255,255,0.58)');
+      sky.addColorStop(1, 'rgba(255,255,255,0)');
+      c.fillStyle = sky;
+      c.fillRect(0, 0, W, plinthY);
+
+      // Plinth deck (deeper shelf so wide rolls rest firmly inside deck)
+      const deckTop = plinthY - Math.max(18, Math.round(H * 0.032));
+      const deckFront = plinthY + 8;
+      const deckG = c.createLinearGradient(0, deckTop, 0, deckFront);
+      deckG.addColorStop(0, '#c8d0dc');
+      deckG.addColorStop(0.55, '#dce2ea');
+      deckG.addColorStop(1, '#eef2f6');
+      c.fillStyle = deckG;
+      c.fillRect(0, deckTop, W, deckFront - deckTop);
+      c.fillStyle = 'rgba(0,0,0,0.06)';
+      c.fillRect(0, deckTop, W, 1.5);
+
+      const frontG = c.createLinearGradient(0, deckFront, 0, plinthY + plinthH);
+      frontG.addColorStop(0, '#b5bfce');
+      frontG.addColorStop(1, '#8f9bb0');
+      c.fillStyle = frontG;
+      c.fillRect(0, deckFront, W, plinthY + plinthH - deckFront);
+      c.fillStyle = 'rgba(255,255,255,0.65)';
+      c.fillRect(0, deckFront, W, 1);
+
+      // Terrazzo floor below plinth
+      const flrG = c.createLinearGradient(0, plinthY + plinthH, 0, H);
+      flrG.addColorStop(0, '#c4ccda');
+      flrG.addColorStop(1, '#adb7c7');
+      c.fillStyle = flrG;
+      c.fillRect(0, plinthY + plinthH, W, H - plinthY - plinthH);
+      c.fillStyle = 'rgba(0,0,0,0.09)';
+      c.fillRect(0, plinthY + plinthH, W, 3);
+      return;
+    }
+
+    if (template === 'neutral') {
+      // Seamless D65 neutral cyclorama studio
+      const bg = c.createRadialGradient(W * 0.42, H * 0.34, 40, W * 0.42, H * 0.45, Math.max(W, H) * 0.72);
+      bg.addColorStop(0, '#2c3340');
+      bg.addColorStop(0.55, '#1e232e');
+      bg.addColorStop(1, '#12161d');
+      c.fillStyle = bg;
+      c.fillRect(0, 0, W, plinthY);
+
+      const deckTop = plinthY - Math.max(18, Math.round(H * 0.032));
+      const deckFront = plinthY + 8;
+      const deckG = c.createLinearGradient(0, deckTop, 0, deckFront);
+      deckG.addColorStop(0, '#1b2029');
+      deckG.addColorStop(0.6, '#262c38');
+      deckG.addColorStop(1, '#313949');
+      c.fillStyle = deckG;
+      c.fillRect(0, deckTop, W, deckFront - deckTop);
+
+      c.fillStyle = '#181c24';
+      c.fillRect(0, deckFront, W, plinthY + plinthH - deckFront);
+      c.fillStyle = 'rgba(255,255,255,0.11)';
+      c.fillRect(0, deckFront, W, 1);
+
+      const flrG = c.createLinearGradient(0, plinthY + plinthH, 0, H);
+      flrG.addColorStop(0, '#141820');
+      flrG.addColorStop(1, '#0d1016');
+      c.fillStyle = flrG;
+      c.fillRect(0, plinthY + plinthH, W, H - plinthY - plinthH);
+      return;
+    }
+
+    // Warm architectural luxury showroom ('warm')
+    const wallG = c.createLinearGradient(0, 0, 0, plinthY);
+    wallG.addColorStop(0, '#1c1511');
+    wallG.addColorStop(0.32, '#2f241d');
+    wallG.addColorStop(0.75, '#251c16');
+    wallG.addColorStop(1, '#17110d');
+    c.fillStyle = wallG;
+    c.fillRect(0, 0, W, plinthY);
+
+    // Subtle vertical walnut architectural slats
+    const slatPitch = Math.max(16, Math.round(W / 44));
+    for (let x = 0; x < W; x += slatPitch) {
+      c.fillStyle = 'rgba(255, 224, 180, 0.028)';
+      c.fillRect(x, 0, 2, plinthY);
+      c.fillStyle = 'rgba(0, 0, 0, 0.15)';
+      c.fillRect(x + slatPitch * 0.55, 0, 2, plinthY);
+    }
+
+    // Warm ceiling soffit rail
+    c.fillStyle = '#120e0b';
+    c.fillRect(0, 0, W, Math.max(14, H * 0.028));
+    c.fillStyle = 'rgba(212, 175, 55, 0.24)';
+    c.fillRect(0, Math.max(14, H * 0.028), W, 1.5);
+
+    // Overhead recessed spotlight cones
+    const spots = [0.22, 0.42, 0.64];
+    for (const sx of spots) {
+      const lx = W * sx;
+      const cone = c.createRadialGradient(lx, 0, 8, lx, H * 0.28, W * 0.30);
+      cone.addColorStop(0, 'rgba(255, 228, 178, 0.24)');
+      cone.addColorStop(0.42, 'rgba(240, 198, 130, 0.09)');
+      cone.addColorStop(1, 'rgba(240, 198, 130, 0)');
+      c.fillStyle = cone;
+      c.fillRect(0, 0, W, plinthY);
+    }
+
+    // Travertine / dark walnut stepped display plinth (deeper deck perspective)
+    const deckTop = plinthY - Math.max(20, Math.round(H * 0.036));
+    const deckFront = plinthY + 8;
+    const deckG = c.createLinearGradient(0, deckTop, 0, deckFront);
+    deckG.addColorStop(0, '#271e17');
+    deckG.addColorStop(0.55, '#46372a');
+    deckG.addColorStop(1, '#5e4b39');
+    c.fillStyle = deckG;
+    c.fillRect(0, deckTop, W, deckFront - deckTop);
+    c.fillStyle = 'rgba(0,0,0,0.35)';
+    c.fillRect(0, deckTop, W, 2);
+
+    const lipG = c.createLinearGradient(0, deckFront, 0, plinthY + plinthH);
+    lipG.addColorStop(0, '#362a20');
+    lipG.addColorStop(0.28, '#261d16');
+    lipG.addColorStop(1, '#16100c');
+    c.fillStyle = lipG;
+    c.fillRect(0, deckFront, W, plinthY + plinthH - deckFront);
+    c.fillStyle = 'rgba(212, 175, 55, 0.28)';
+    c.fillRect(0, deckFront, W, 1);
+
+    // Dark polished showroom floor below plinth
+    const flrG = c.createLinearGradient(0, plinthY + plinthH, 0, H);
+    flrG.addColorStop(0, '#120d0a');
+    flrG.addColorStop(1, '#1d1611');
+    c.fillStyle = flrG;
+    c.fillRect(0, plinthY + plinthH, W, H - plinthY - plinthH);
+  }
+
+  /**
+   * Renders a standing photorealistic carpet cylinder with:
+   * - True elliptical curved top & bottom rims (orthographic 3D projection)
+   * - Exact arc-length UV sampling + 2x grazing-angle supersampling
+   * - Physical-scale ROKA pile microtexture + velvet anisotropic sheen
+   * - Color-faithful Kelvin tinting & top/bottom ambient occlusion
+   */
+  function drawCylinderRollBody(c, bands, effRoll, uv, cx, floorY, rw, rh, capRy, template, strictNeutral) {
+    const rx = rw / 2;
+    const capCy = floorY - rh - capRy;
+    const padX = 2;
+    const outW = Math.max(4, Math.ceil(rw) + padX * 2);
+    const topBound = Math.floor(capCy - 2);
+    const botBound = Math.ceil(floorY + 2);
+    const outH = Math.max(4, botBound - topBound);
+
+    const tmp = document.createElement('canvas');
+    tmp.width = outW;
+    tmp.height = outH;
+    const tcx = tmp.getContext('2d');
+    const img = tcx.createImageData(outW, outH);
+    const dbuf = img.data;
+
+    const pile = getGalleryPileTile();
+    const pData = pile.data.shadeMultipliers;
+    const pSize = pile.data.sizePx;
+    const tileSpanCm = pile.metrics.microTileSpanM * 100;
+
+    const radiusCm = uv.diameterCm / 2;
+    const angleRad = ((Number(effRoll.rotationDeg) || 0) * Math.PI) / 180;
+    const sign = effRoll.windingSign === -1 ? -1 : 1;
+    const originV = Number.isFinite(effRoll.surfaceOriginVCm) ? effRoll.surfaceOriginVCm : 0;
+    const heightCm = uv.heightM * 100;
+    const rugSpanCm = Math.max(80, uv.circumferenceM * 100);
+
+    // Showroom lighting profile (respects strict neutral color-match toggle)
+    let tintR = 1, tintG = 1, tintB = 1;
+    let amb = 0.94, diffAmt = 0.08, sheenAmt = 0.0, rimAmt = 0.0, pileAmt = 0.0;
+    if (!strictNeutral) {
+      if (template === 'warm') {
+        const t = kelvinToRgbTint(4750);
+        tintR = 0.86 + (t[0] / 255) * 0.16;
+        tintG = 0.86 + (t[1] / 255) * 0.15;
+        tintB = 0.86 + (t[2] / 255) * 0.14;
+        amb = 0.36;
+        diffAmt = 0.74;
+        sheenAmt = 0.28;
+        rimAmt = 0.18;
+        pileAmt = 0.38;
+      } else if (template === 'bright') {
+        const t = kelvinToRgbTint(6050);
+        tintR = 0.90 + (t[0] / 255) * 0.11;
+        tintG = 0.90 + (t[1] / 255) * 0.11;
+        tintB = 0.90 + (t[2] / 255) * 0.11;
+        amb = 0.48;
+        diffAmt = 0.58;
+        sheenAmt = 0.18;
+        rimAmt = 0.13;
+        pileAmt = 0.32;
+      } else {
+        // Neutral studio D65 — color-faithful yet unmistakably 3D
+        amb = 0.46;
+        diffAmt = 0.58;
+        sheenAmt = 0.16;
+        rimAmt = 0.12;
+        pileAmt = 0.26;
+      }
+    }
+
+    // Normalized studio key light direction (slightly left-front-high)
+    const lx = -0.48;
+    const lz = 0.877;
+    const startX = cx - rx;
+    const leftEdgeX = Math.floor(startX - padX);
+
+    for (let px = 0; px < outW; px++) {
+      const worldX = leftEdgeX + px + 0.5;
+      const dx = worldX - cx;
+      const distEdge = rx - Math.abs(dx);
+      if (distEdge <= -0.75) continue;
+      const alphaCov = distEdge >= 0.75 ? 1 : (distEdge + 0.75) / 1.5;
+
+      const xNorm = clamp(dx / Math.max(0.5, rx), -0.9999, 0.9999);
+      const cosTheta = Math.sqrt(Math.max(0, 1 - xNorm * xNorm));
+      const sinTheta = xNorm;
+      const theta = Math.asin(xNorm);
+
+      // Orthographic curved cylinder edges matching top cap ellipse perfectly
+      const yTop = capCy + capRy * cosTheta;
+      const yBot = yTop + rh;
+
+      // Cylindrical lighting terms (shared across column)
+      const ndl = Math.max(0, sinTheta * lx + cosTheta * lz);
+      // Soft textile wrap-diffuse prevents dead black sides while carving strong cylinder roundness
+      const wrapNdl = clamp((sinTheta * lx + cosTheta * lz + 0.26) / 1.26, 0, 1);
+      const diffuse = amb + diffAmt * Math.pow(wrapNdl, 0.96);
+      // Subtle anisotropic velvet highlight band near key reflection
+      const sheenPhase = Math.max(0, Math.cos(theta + 0.36));
+      const sheen = sheenAmt * Math.pow(sheenPhase, 8);
+      // Rim fill lifting right silhouette gently off dark walls
+      const rim = rimAmt * Math.pow(1 - cosTheta, 2.1) * (sinTheta > 0 ? 1.0 : 0.42);
+      // Gentle darkening at far grazing edges for solid cylindrical volume
+      const edgeAO = strictNeutral ? 1 : 0.70 + 0.30 * Math.pow(cosTheta, 0.48);
+
+      const vCenterCm = originV + sign * radiusCm * (angleRad + theta);
+      const grazing = Math.abs(xNorm) > 0.68;
+
+      for (let py = 0; py < outH; py++) {
+        const worldY = topBound + py + 0.5;
+        if (worldY < yTop - 0.8 || worldY > yBot + 0.8) continue;
+
+        let yCov = 1;
+        if (worldY < yTop + 0.8) yCov = clamp((worldY - (yTop - 0.8)) / 1.6, 0, 1);
+        else if (worldY > yBot - 0.8) yCov = clamp(((yBot + 0.8) - worldY) / 1.6, 0, 1);
+        const finalA = alphaCov * yCov;
+        if (finalA <= 0.01) continue;
+
+        const v01 = clamp((worldY - yTop) / Math.max(1, rh), 0, 1);
+        const uCm = v01 * heightCm;
+
+        // Grazing-angle horizontal supersampling avoids moire on curved edges
+        let r, g, b;
+        if (grazing) {
+          const dv = (radiusCm / Math.max(1, rx)) * 0.42;
+          const s0 = sampleGalleryBandsAt(bands, uCm, vCenterCm - dv, rugSpanCm);
+          const s1 = sampleGalleryBandsAt(bands, uCm, vCenterCm, rugSpanCm);
+          const s2 = sampleGalleryBandsAt(bands, uCm, vCenterCm + dv, rugSpanCm);
+          r = (s0[0] + s1[0] * 2 + s2[0]) * 0.25;
+          g = (s0[1] + s1[1] * 2 + s2[1]) * 0.25;
+          b = (s0[2] + s1[2] * 2 + s2[2]) * 0.25;
+        } else {
+          const s = sampleGalleryBandsAt(bands, uCm, vCenterCm, rugSpanCm);
+          r = s[0]; g = s[1]; b = s[2];
+        }
+
+        // Physical-scale carpet pile microtexture
+        let pileMult = 1;
+        if (pileAmt > 0) {
+          const pxTile = Math.floor(posMod(vCenterCm, tileSpanCm) / tileSpanCm * pSize) % pSize;
+          const pyTile = Math.floor(posMod(uCm, tileSpanCm) / tileSpanCm * pSize) % pSize;
+          const pm = pData[pyTile * pSize + pxTile];
+          pileMult = 1 + (pm - 1) * pileAmt;
+        }
+
+        // Gentle vertical studio falloff + top rim & floor contact occlusion
+        const vGrad = strictNeutral ? 1 : (1.06 - v01 * 0.14);
+        const topRimAO = (!strictNeutral && v01 < 0.035) ? 0.86 + (v01 / 0.035) * 0.14 : 1;
+        const botAO = (!strictNeutral && v01 > 0.94) ? 0.80 + ((1 - v01) / 0.06) * 0.20 : 1;
+        const lightMult = (diffuse * vGrad * edgeAO * topRimAO * botAO + rim) * pileMult;
+        const specAdd = sheen * 32 * (0.45 + 0.55 * ndl);
+
+        const di = (py * outW + px) * 4;
+        dbuf[di] = clamp(Math.round(r * lightMult * tintR + specAdd * tintR), 0, 255);
+        dbuf[di + 1] = clamp(Math.round(g * lightMult * tintG + specAdd * tintG), 0, 255);
+        dbuf[di + 2] = clamp(Math.round(b * lightMult * tintB + specAdd * tintB), 0, 255);
+        dbuf[di + 3] = Math.round(finalA * 255);
+      }
+    }
+
+    tcx.putImageData(img, 0, 0);
+    c.drawImage(tmp, leftEdgeX, topBound);
+    return { capCy, tmp, leftEdgeX, topBound };
+  }
+
+  /**
+   * Renders a realistic rolled Archimedean spiral top cap with:
+   * - Real carpet top-edge yarn colors sampled from the roll itself
+   * - Woven backing seam & shadow crevices between rolled turns
+   * - Hollow kraft cardboard core tube with internal recessed wall shadow
+   */
+  function drawRollTopCap(c, bands, effRoll, uv, cx, capCy, rx, capRy, template, strictNeutral) {
+    const pad = 2;
+    const outW = Math.max(8, Math.ceil(rx * 2) + pad * 2);
+    const outH = Math.max(8, Math.ceil(capRy * 2) + pad * 2);
+    const tmp = document.createElement('canvas');
+    tmp.width = outW;
+    tmp.height = outH;
+    const tcx = tmp.getContext('2d');
+    const img = tcx.createImageData(outW, outH);
+    const dbuf = img.data;
+
+    // Sample representative yarn colors from the actual top edge of this roll
+    const edgeColors = [];
+    const numSamples = 24;
+    const circCm = Math.max(40, uv.circumferenceM * 100);
+    const originV = Number.isFinite(effRoll.surfaceOriginVCm) ? effRoll.surfaceOriginVCm : 0;
+    for (let i = 0; i < numSamples; i++) {
+      edgeColors.push(sampleGalleryBandsAt(bands, 1.5, originV + (i / numSamples) * circCm, circCm));
+    }
+
+    // Physically realistic core radius (~9–12 cm cardboard tube inside roll)
+    const coreOuter = clamp(0.088 / Math.max(0.20, uv.diameterM), 0.16, 0.34);
+    const coreInner = coreOuter * 0.78;
+    const numWraps = Math.round(clamp(10 + (uv.diameterCm - 16) * 0.25, 10, 34));
+    const lx = -0.44;
+    const ly = -0.58;
+
+    const shadeStrength = strictNeutral ? 0.15 : (template === 'warm' ? 0.65 : template === 'bright' ? 0.45 : 0.40);
+    const halfW = outW / 2;
+    const halfH = outH / 2;
+
+    for (let py = 0; py < outH; py++) {
+      const ny = (py + 0.5 - halfH) / Math.max(1, capRy);
+      for (let px = 0; px < outW; px++) {
+        const nx = (px + 0.5 - halfW) / Math.max(1, rx);
+        const r = Math.hypot(nx, ny);
+        const edgeDist = (1 - r) * Math.min(rx, capRy * 2.2);
+        if (edgeDist <= -0.7) continue;
+        const alphaCov = clamp((edgeDist + 0.7) / 1.4, 0, 1);
+
+        const phi = Math.atan2(ny, nx);
+        const phi01 = (phi + Math.PI) / (Math.PI * 2);
+        const di = (py * outW + px) * 4;
+
+        let cr, cg, cb;
+        if (r < coreInner) {
+          // Hollow dark cardboard core interior with directional bounce on far wall
+          const insideLit = clamp(0.22 + (nx * -lx + ny * -ly) * 0.55, 0.12, 0.78);
+          const ring = 0.90 + 0.10 * Math.sin(r * 65);
+          cr = 44 * insideLit * ring;
+          cg = 33 * insideLit * ring;
+          cb = 24 * insideLit * ring;
+        } else if (r < coreOuter) {
+          // Kraft cardboard tube wall thickness
+          const t = (r - coreInner) / Math.max(0.01, coreOuter - coreInner);
+          const wallRim = 0.80 + 0.28 * Math.sin(t * Math.PI);
+          const tubeLit = 0.86 + (nx * lx + ny * ly) * 0.24 * shadeStrength;
+          cr = 176 * wallRim * tubeLit;
+          cg = 144 * wallRim * tubeLit;
+          cb = 104 * wallRim * tubeLit;
+        } else {
+          // Archimedean spiral rolled carpet layers
+          const rSpan = (r - coreOuter) / Math.max(0.01, 1 - coreOuter);
+          const spiral = rSpan * numWraps + phi01;
+          const phase = spiral - Math.floor(spiral);
+
+          const cIdx = Math.floor(posMod(phi01 * numSamples + rSpan * 3.5, numSamples));
+          const yarn = edgeColors[cIdx] || [140, 128, 110];
+
+          // Crevice shadow between turns + crisp woven jute backing thread
+          const groove = 0.42 + 0.58 * Math.sin(clamp(phase, 0, 1) * Math.PI);
+          const isBacking = phase > 0.70 && phase < 0.87;
+          const backingMix = isBacking ? 0.68 : 0.0;
+          const rawR = yarn[0] * (1 - backingMix) + 224 * backingMix;
+          const rawG = yarn[1] * (1 - backingMix) + 212 * backingMix;
+          const rawB = yarn[2] * (1 - backingMix) + 190 * backingMix;
+
+          // Subtle concentric tuft noise
+          const micro = 0.93 + 0.14 * (((px * 13 + py * 31) & 15) / 15);
+          const topLight = 0.96 + (nx * lx + ny * ly) * 0.28 * shadeStrength + (1 - rSpan) * -0.07 * shadeStrength;
+          // Crisp outermost bevel catch-light separating cap from cylinder face
+          const outerLip = rSpan > 0.91 ? 1.15 : 1.0;
+
+          cr = rawR * groove * micro * topLight * outerLip;
+          cg = rawG * groove * micro * topLight * outerLip;
+          cb = rawB * groove * micro * topLight * outerLip;
+        }
+
+        dbuf[di] = clamp(Math.round(cr), 0, 255);
+        dbuf[di + 1] = clamp(Math.round(cg), 0, 255);
+        dbuf[di + 2] = clamp(Math.round(cb), 0, 255);
+        dbuf[di + 3] = Math.round(alphaCov * 255);
+      }
+    }
+
+    tcx.putImageData(img, 0, 0);
+    c.drawImage(tmp, cx - halfW, capCy - halfH);
+  }
+
   async function drawGalleryStage(c, W, H, mode = 'editor', project = state, opts = {}) {
     const g = project.gallery;
     const isEditor = mode === 'editor';
-    const isNeutral = neutralLight || g.template === 'neutral' || g.compareLocked;
-    const themes = {
-      warm: ['#271e17', '#1a1410', '#33261c'],
-      bright: ['#e8ebf0', '#cfd6e0', '#b8c2d0'],
-      neutral: ['#1b1f28', '#13171f', '#242935']
-    };
-    const th = isNeutral ? ['#1c212b', '#181c25', '#1c212b'] : (themes[g.template] || themes.warm);
-    const grad = c.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, th[0]);
-    grad.addColorStop(0.68, th[0]);
-    grad.addColorStop(0.69, th[1]);
-    grad.addColorStop(1, th[2]);
-    c.fillStyle = grad;
-    c.fillRect(0, 0, W, H);
+    const isExport = mode === 'export';
+    const strictNeutral = Boolean(neutralLight);
+    const template = strictNeutral ? 'neutral' : (g.template || 'warm');
 
-    c.fillStyle = g.template === 'bright' && !isNeutral ? '#d7dde7' : '#2a241f';
-    c.fillRect(36, H * 0.72, W - 72, 22);
+    // Architectural showroom plinth & floor geometry (unified for preview & export)
+    const plinthY = Math.round(H * 0.752);
+    const plinthH = Math.round(Math.max(22, H * 0.048));
+    const floorY = plinthY + 1;
+
+    drawGalleryBackdrop(c, W, H, template, strictNeutral, plinthY, plinthH);
 
     const list = g.rolls.slice(0, GALLERY_LIMITS.MAX_ROLLS);
-    const previewOffset = isEditor ? 236 : 0;
-    const availW = W - 104 - previewOffset;
-    const slotW = availW / Math.max(1, list.length);
-    const maxR = Math.min(slotW * 0.42, 68 * g.distance);
+    if (!list.length) return;
+
+    const previewPanelW = isEditor ? Math.max(198, Math.round(W * 0.228)) : 0;
+    const marginX = isExport ? Math.round(W * 0.065) : Math.round(W * 0.036);
+    const availW = Math.max(220, W - marginX * 2 - previewPanelW);
+    const stageCenterX = marginX + availW / 2;
+
+    // Effective roll specs: compareLocked locks dimensions & angle without killing showroom lighting!
+    const effRolls = list.map(roll => g.compareLocked
+      ? {
+          ...roll,
+          heightM: list[0].heightM,
+          diameterCm: list[0].diameterCm,
+          rotationDeg: list[0].rotationDeg,
+          surfaceOriginVCm: list[0].surfaceOriginVCm,
+          windingSign: list[0].windingSign
+        }
+      : roll);
+
+    // Unified showroom scale & adaptive generous floor spacing (NEVER alters roll diameter or height!)
+    const topHeadroom = Math.round(H * 0.088);
+    const maxAvailH = Math.max(160, floorY - topHeadroom);
+    const capFactor = 0.275; // elevated 3/4 studio camera reveals wound spiral caps & cardboard cores clearly
+    const maxHM = Math.max(...effRolls.map(r => clampNumber(r.heightM, GALLERY_LIMITS.MIN_HEIGHT_M, GALLERY_LIMITS.MAX_HEIGHT_M, 4.0)));
+    const maxDM = Math.max(...effRolls.map(r => clampNumber(r.diameterCm, GALLERY_LIMITS.MIN_DIAMETER_CM, GALLERY_LIMITS.MAX_DIAMETER_CM, 40) / 100));
+    const sumDM = effRolls.reduce((s, r) => s + clampNumber(r.diameterCm, GALLERY_LIMITS.MIN_DIAMETER_CM, GALLERY_LIMITS.MAX_DIAMETER_CM, 40) / 100, 0);
+    const effectiveMaxHeightM = maxHM + maxDM * capFactor * 1.15;
+    const pxPerMByH = (maxAvailH * 0.93) / Math.max(0.5, effectiveMaxHeightM);
+    const targetSpanM = (availW * 0.72) / Math.max(1, pxPerMByH);
+    const autoSpacingCm = list.length > 1
+      ? ((targetSpanM - sumDM) / (list.length - 1)) * 100
+      : 40;
+    const spacingCm = clampNumber(
+      autoSpacingCm,
+      list.length <= 6 ? 26 : 12,
+      list.length <= 3 ? 150 : list.length <= 6 ? 105 : list.length <= 10 ? 52 : 28,
+      36
+    );
+    const layout = computeGalleryRowLayout(effRolls, spacingCm, 34, availW / Math.max(1, H));
+
+    const pxPerMByW = (availW * 0.90) / Math.max(0.8, layout.totalSpanM);
+    const distScale = clampNumber(g.distance || 1.0, 0.72, 1.35, 1.0);
+    const pxPerM = Math.min(pxPerMByH, pxPerMByW) * Math.min(1.06, distScale);
+
+    // Crisp texture cache budget (higher for export!)
+    const texMaxDim = isExport ? 1536 : (list.length <= 4 ? 1024 : 768);
+    const contrast = strictNeutral ? 1.0 : (template === 'warm' ? 1.05 : template === 'bright' ? 1.03 : 1.0);
+    const preserveColor = strictNeutral || template === 'neutral';
 
     const refRoll = list.find(r => r.id === selectedGalleryRollId) || list[0];
-    let refSurfCache = null;
+    let refInfo = null;
     if (isEditor) galleryHitBoxes = [];
+    const labelItems = [];
 
     for (let i = 0; i < list.length; i++) {
       const roll = list[i];
+      const effRoll = effRolls[i];
       const resolved = resolveRollAppearance(project, roll.id);
-      const effRoll = g.compareLocked
-        ? {
-            ...roll,
-            heightM: list[0].heightM,
-            diameterCm: list[0].diameterCm,
-            rotationDeg: list[0].rotationDeg,
-            surfaceOriginVCm: list[0].surfaceOriginVCm,
-            windingSign: list[0].windingSign
-          }
-        : roll;
-
       const uv = computeRollUvMetrics(effRoll);
-      const cx = 52 + slotW * (i + 0.5);
-      const rh = Math.min(H * 0.55, (uv.heightM / 4.0) * H * 0.49 * g.distance);
-      const rw = Math.max(30, maxR * 2);
-      const topY = H * 0.72 - rh;
+
+      // True physical pixel dimensions & position from shared pxPerM scale
+      const cx = stageCenterX + layout.positionsX[i] * pxPerM;
+      const rw = Math.max(20, layout.diametersM[i] * pxPerM);
+      const rh = Math.max(60, layout.heightsM[i] * pxPerM);
+      const rx = rw / 2;
+      const capRy = Math.max(5, rx * capFactor);
+      const capCy = floorY - rh - capRy;
 
       if (isEditor) {
-        galleryHitBoxes.push({ id: roll.id, x: cx - rw / 2 - 6, y: topY - 14, w: rw + 12, h: rh + 66 });
+        galleryHitBoxes.push({ id: roll.id, x: cx - rx - 6, y: capCy - capRy - 8, w: rw + 12, h: rh + capRy * 2 + 68 });
       }
 
-      if (!isNeutral) {
-        c.fillStyle = 'rgba(0,0,0,0.38)';
+      // 1) Cast directional shadow & contact ambient occlusion on plinth
+      if (!strictNeutral) {
+        c.save();
+        // Soft directional floor shadow extending right-back (opposite left-front key light)
+        const shGrad = c.createRadialGradient(cx + rx * 0.48, floorY - 3, rx * 0.14, cx + rx * 0.62, floorY - 2, rx * 1.48);
+        const shAlpha = template === 'bright' ? 0.25 : 0.52;
+        shGrad.addColorStop(0, `rgba(0,0,0,${shAlpha})`);
+        shGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        c.fillStyle = shGrad;
         c.beginPath();
-        c.ellipse(cx, H * 0.72 + 4, rw * 0.55, 8, 0, 0, Math.PI * 2);
+        c.ellipse(cx + rx * 0.52, floorY - 3, rx * 1.42, Math.max(5, capRy * 0.92), 0, 0, Math.PI * 2);
         c.fill();
-      }
 
-      const rCenter = surfacePointOnCylinder(0.5, 0.5, effRoll, uv);
-      const rSpanV = Math.max(90, Math.round(uv.circumferenceM * 100 * 0.5));
-      const rStartV = Math.max(0, rCenter.vCm - rSpanV / 2);
-
-      const surf = await renderRollRegion(
-        resolved,
-        { u: 0, v: rStartV, w: uv.heightM * 100, h: rSpanV },
-        { w: 380, h: 380 },
-        { project, ...opts }
-      );
-      if (refRoll && roll.id === refRoll.id) {
-        refSurfCache = { surf, effRoll, resolved, uv, rCenter, rStartV, rSpanV };
-      }
-
-      const strips = Math.min(64, Math.max(24, Math.round(rw)));
-      const sw = rw / strips;
-      for (let s = 0; s < strips; s++) {
-        const x01 = s / strips;
-        const samp = surfacePointOnCylinder(x01, 0.5, effRoll, uv);
-        const vy = clamp(Math.floor(((samp.vCm - rStartV) / rSpanV) * (surf.height - 1)), 0, surf.height - 2);
-        const colCanvas = drawTransposedColumn(surf, vy, Math.min(104, Math.round(rh)));
-        c.drawImage(colCanvas, cx - rw / 2 + s * sw, topY, sw + 0.6, rh);
-        if (!isNeutral) {
-          const shade = 0.34 + 0.66 * samp.frontNormal;
-          c.fillStyle = `rgba(0,0,0,${clamp(0.62 - shade * 0.62, 0, 0.52)})`;
-          c.fillRect(cx - rw / 2 + s * sw, topY, sw + 0.6, rh);
-        }
-      }
-
-      // Cylinder top cap
-      c.fillStyle = '#d4af37';
-      c.beginPath();
-      c.ellipse(cx, topY, rw / 2, 7, 0, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = '#15171c';
-      c.beginPath();
-      c.ellipse(cx, topY, rw * 0.22, 3, 0, 0, Math.PI * 2);
-      c.fill();
-
-      if (isEditor && refRoll && roll.id === refRoll.id) {
-        c.strokeStyle = '#1fb89a';
-        c.lineWidth = 2;
-        c.strokeRect(cx - rw / 2 - 4, topY - 10, rw + 8, rh + 18);
-        c.strokeStyle = '#ff5c5c';
-        c.lineWidth = 1.4;
+        // Tight contact shadow directly under curved rim
+        c.fillStyle = template === 'bright' ? 'rgba(0,0,0,0.32)' : 'rgba(0,0,0,0.68)';
         c.beginPath();
-        c.moveTo(cx - 10, topY + rh / 2);
-        c.lineTo(cx + 10, topY + rh / 2);
-        c.moveTo(cx, topY + rh / 2 - 10);
-        c.lineTo(cx, topY + rh / 2 + 10);
-        c.stroke();
+        c.ellipse(cx, floorY - capRy * 0.16, rx * 1.05, Math.max(3, capRy * 0.58), 0, 0, Math.PI * 2);
+        c.fill();
+        c.restore();
       }
 
-      const idInfo = resolved.identity;
-      c.fillStyle = g.template === 'bright' && !isNeutral ? '#111' : '#edf1f7';
-      c.font = 'bold 11.5px Cairo, sans-serif';
-      c.textAlign = 'center';
-      c.fillText(`${roll.name} (${effRoll.rotationDeg}°)`, cx, H * 0.72 + 40);
-      c.font = '10px monospace';
-      c.fillStyle = idInfo.isCustomUpload ? '#79ebd5' : '#d4af37';
-      c.fillText(idInfo.sku, cx, H * 0.72 + 56);
-      c.font = '10px sans-serif';
-      c.fillStyle = g.template === 'bright' && !isNeutral ? '#444' : '#93a0b5';
-      c.fillText(`${uv.horizontalRepeats.toFixed(1)}×${uv.verticalRepeats.toFixed(1)} تكرار`, cx, H * 0.72 + 71);
+      // 2) Build full-res cached zero-distortion texture bands
+      const bands = await buildGalleryRollBands(resolved, uv, texMaxDim, contrast, preserveColor, { project, ...opts });
+
+      // 3) Render true 3D cylindrical roll body & wound spiral top cap
+      const rendered = drawCylinderRollBody(c, bands, effRoll, uv, cx, floorY, rw, rh, capRy, template, strictNeutral);
+      drawRollTopCap(c, bands, effRoll, uv, cx, capCy, rx, capRy, template, strictNeutral);
+
+      // 4) Soft seated reflection on plinth face directly beneath each roll (warm / bright only)
+      if (!strictNeutral && template !== 'neutral' && rendered?.tmp) {
+        c.save();
+        const refTop = floorY + 1;
+        const refH = Math.min(plinthH + 14, Math.max(12, Math.round(H * 0.036)));
+        c.beginPath();
+        c.rect(cx - rx - 1, refTop, rw + 2, refH);
+        c.clip();
+        c.globalAlpha = template === 'bright' ? 0.09 : 0.16;
+        c.translate(0, refTop * 2);
+        c.scale(1, -1);
+        c.drawImage(rendered.tmp, rendered.leftEdgeX, rendered.topBound);
+        c.restore();
+        // Smooth fade-out overlay so reflection melts softly into plinth
+        const refFade = c.createLinearGradient(0, refTop, 0, refTop + refH);
+        const fadeCol = template === 'bright' ? '220,226,234' : '44,34,26';
+        refFade.addColorStop(0, `rgba(${fadeCol},0)`);
+        refFade.addColorStop(1, `rgba(${fadeCol},0.92)`);
+        c.fillStyle = refFade;
+        c.fillRect(cx - rx - 1, refTop, rw + 2, refH);
+      }
+
+      // 5) Active selection architectural corner brackets (editor only)
+      if (isEditor && refRoll && roll.id === refRoll.id) {
+        c.save();
+        const bx0 = cx - rx - 7;
+        const by0 = capCy - capRy - 7;
+        const bx1 = cx + rx + 7;
+        const by1 = floorY + 5;
+        const bk = Math.min(12, Math.max(7, rx * 0.35));
+        c.strokeStyle = 'rgba(34, 197, 166, 0.92)';
+        c.lineWidth = 2;
+        c.beginPath();
+        // Top-left
+        c.moveTo(bx0, by0 + bk); c.lineTo(bx0, by0); c.lineTo(bx0 + bk, by0);
+        // Top-right
+        c.moveTo(bx1 - bk, by0); c.lineTo(bx1, by0); c.lineTo(bx1, by0 + bk);
+        // Bottom-left
+        c.moveTo(bx0, by1 - bk); c.lineTo(bx0, by1); c.lineTo(bx0 + bk, by1);
+        // Bottom-right
+        c.moveTo(bx1 - bk, by1); c.lineTo(bx1, by1); c.lineTo(bx1, by1 - bk);
+        c.stroke();
+
+        // Subtle center target crosshair synced to flat 1:1 inset
+        c.strokeStyle = 'rgba(255, 92, 92, 0.85)';
+        c.lineWidth = 1.3;
+        const midY = capCy + capRy + rh * 0.5;
+        c.beginPath();
+        c.moveTo(cx - 7, midY); c.lineTo(cx + 7, midY);
+        c.moveTo(cx, midY - 7); c.lineTo(cx, midY + 7);
+        c.stroke();
+        c.restore();
+      }
+
+      labelItems.push({ roll, effRoll, resolved, uv, cx });
+
+      if (refRoll && roll.id === refRoll.id) {
+        refInfo = { roll, effRoll, resolved, uv, bands, rCenter: surfacePointOnCylinder(0.5, 0.5, effRoll, uv) };
+      }
     }
 
-    if (isEditor && refSurfCache) {
-      const { surf, effRoll, uv, rCenter, resolved } = refSurfCache;
-      const px = W - 216, py = 46, pw = 186, ph = 246;
-      c.fillStyle = 'rgba(10,13,20,0.82)';
-      c.fillRect(px - 12, py - 30, pw + 24, ph + 116);
-      c.strokeStyle = 'rgba(255,255,255,0.12)';
-      c.strokeRect(px - 12, py - 30, pw + 24, ph + 116);
+    // 6) Collision-free adaptive gallery labels aligned below plinth
+    if (labelItems.length) {
+      const baseLblY = plinthY + plinthH + (isExport ? 26 : 19);
+      const isDense = labelItems.length > 6;
+      const titlePx = isExport ? (isDense ? 13 : 16) : (isDense ? 10 : 12);
+      const metaPx = isExport ? (isDense ? 11 : 13) : (isDense ? 9 : 10);
+      const lineGap = isExport ? (isDense ? 17 : 20) : (isDense ? 13 : 14);
+      const tierStep = isExport ? (isDense ? 46 : 64) : (isDense ? 32 : 44);
+      const titleColor = template === 'bright' && !strictNeutral ? '#151a24' : '#edf1f7';
+      const subColor = template === 'bright' && !strictNeutral ? '#445063' : '#9aa6ba';
+      const tickColor = template === 'bright' && !strictNeutral ? 'rgba(30,40,56,0.28)' : 'rgba(255,255,255,0.22)';
 
-      c.drawImage(surf, px, py, pw, ph);
+      // Compute exact measured widths for collision detection
+      const minGap = labelItems.length > 1
+        ? Math.min(...labelItems.slice(1).map((it, idx) => Math.abs(it.cx - labelItems[idx].cx)))
+        : 9999;
+
+      // Decide compact text and whether 2-tier vertical staggering is needed
+      let showDetails = !isDense || isExport;
+      const prepared = labelItems.map(it => {
+        const title = (isDense && !isExport) ? `${it.roll.name}` : `${it.roll.name} (${it.effRoll.rotationDeg}°)`;
+        const sku = it.resolved.identity.sku;
+        const dims = `${it.uv.heightM.toFixed(1)} م × Ø${Math.round(it.uv.diameterCm)} سم`;
+        c.font = `bold ${titlePx}px Cairo, sans-serif`;
+        const wTitle = c.measureText(title).width;
+        c.font = `${metaPx}px monospace`;
+        const wSku = showDetails ? c.measureText(sku).width : 0;
+        c.font = `${metaPx}px Cairo, sans-serif`;
+        const wDims = showDetails ? c.measureText(dims).width : 0;
+        return { ...it, title, sku, dims, maxW: Math.max(wTitle, wSku, wDims) };
+      });
+
+      const needsStagger = labelItems.length > 1 && prepared.some((it, i) =>
+        i > 0 && Math.abs(it.cx - prepared[i - 1].cx) < (it.maxW + prepared[i - 1].maxW) * 0.5 + 8
+      );
+      if (needsStagger && labelItems.length > 8 && !isExport) {
+        showDetails = false;
+      }
+
+      // Assign tiers greedily per horizontal track so NO two labels ever overlap
+      const trackLastRight = [];
+      for (const it of prepared) {
+        const halfW = (showDetails ? it.maxW : Math.min(it.maxW, 44)) * 0.5 + 6;
+        let tier = 0;
+        while (tier < 2 && trackLastRight[tier] !== undefined && it.cx - halfW < trackLastRight[tier]) {
+          tier++;
+        }
+        if (tier >= 2) tier = trackLastRight[0] <= trackLastRight[1] ? 0 : 1;
+        trackLastRight[tier] = it.cx + halfW;
+        it.tier = tier;
+      }
+
+      c.textAlign = 'center';
+      for (const it of prepared) {
+        const y = baseLblY + it.tier * tierStep;
+        if (it.tier > 0) {
+          c.save();
+          c.strokeStyle = tickColor;
+          c.lineWidth = 1;
+          c.beginPath();
+          c.moveTo(it.cx, plinthY + plinthH + 2);
+          c.lineTo(it.cx, y - titlePx);
+          c.stroke();
+          c.restore();
+        }
+        const idInfo = it.resolved.identity;
+        const skuColor = idInfo.isCustomUpload ? '#149a80' : (template === 'bright' && !strictNeutral ? '#8f6e18' : '#d4af37');
+
+        c.fillStyle = titleColor;
+        c.font = `bold ${titlePx}px Cairo, sans-serif`;
+        c.fillText(it.title, it.cx, y);
+
+        if (showDetails) {
+          c.font = `${metaPx}px monospace`;
+          c.fillStyle = skuColor;
+          c.fillText(it.sku, it.cx, y + lineGap);
+
+          c.font = `${metaPx}px Cairo, sans-serif`;
+          c.fillStyle = subColor;
+          c.fillText(it.dims, it.cx, y + lineGap * 2);
+        } else if (minGap >= 34) {
+          c.font = `${metaPx}px Cairo, sans-serif`;
+          c.fillStyle = subColor;
+          c.fillText(`Ø${Math.round(it.uv.diameterCm)}`, it.cx, y + lineGap - 1);
+        }
+      }
+    }
+
+    // Editor-only true-aspect flat unrolled preview inset on right
+    if (isEditor && refInfo) {
+      const { roll, uv, bands, rCenter, resolved } = refInfo;
+      const boxW = previewPanelW - 18;
+      const bx = W - boxW - 14;
+      const by = 18;
+      const maxPw = boxW - 22;
+      const maxPh = Math.min(268, H - 180);
+
+      // Show true front arc (half circumference) × roll height with EXACT 1:1 physical aspect ratio!
+      const visVCm = Math.max(20, (uv.circumferenceM * 100) * 0.5);
+      const visUCm = uv.heightM * 100;
+      const fit = Math.min(maxPw / visVCm, maxPh / visUCm);
+      const pw = Math.max(40, Math.round(visVCm * fit));
+      const ph = Math.max(60, Math.round(visUCm * fit));
+      const px = bx + Math.round((boxW - pw) / 2);
+      const py = by + 34 + Math.round((maxPh - ph) / 2);
+
+      c.fillStyle = 'rgba(10,13,20,0.86)';
+      c.fillRect(bx, by, boxW, maxPh + 132);
+      c.strokeStyle = 'rgba(255,255,255,0.12)';
+      c.lineWidth = 1;
+      c.strokeRect(bx, by, boxW, maxPh + 132);
+
+      // Render true-aspect unrolled preview directly from the exact same cached band sampler
+      const pCv = document.createElement('canvas');
+      pCv.width = pw;
+      pCv.height = ph;
+      const pCtx = pCv.getContext('2d');
+      const pImg = pCtx.createImageData(pw, ph);
+      const rugSpanCm = Math.max(80, uv.circumferenceM * 100);
+      for (let y = 0; y < ph; y++) {
+        const uCm = ((y + 0.5) / ph) * visUCm;
+        for (let x = 0; x < pw; x++) {
+          const vCm = rCenter.vCm + (((x + 0.5) / pw) - 0.5) * visVCm;
+          const s = sampleGalleryBandsAt(bands, uCm, vCm, rugSpanCm);
+          const idx = (y * pw + x) * 4;
+          pImg.data[idx] = Math.round(s[0]);
+          pImg.data[idx + 1] = Math.round(s[1]);
+          pImg.data[idx + 2] = Math.round(s[2]);
+          pImg.data[idx + 3] = 255;
+        }
+      }
+      pCtx.putImageData(pImg, 0, 0);
+      c.drawImage(pCv, px, py);
+
       c.strokeStyle = '#d4af37';
+      c.lineWidth = 1.2;
       c.strokeRect(px, py, pw, ph);
+
+      // Red crosshair synced exactly to cylinder front center
       c.strokeStyle = '#ff5c5c';
-      c.lineWidth = 1.5;
+      c.lineWidth = 1.4;
       c.beginPath();
-      c.moveTo(px + pw / 2 - 10, py + ph / 2);
-      c.lineTo(px + pw / 2 + 10, py + ph / 2);
-      c.moveTo(px + pw / 2, py + ph / 2 - 10);
-      c.lineTo(px + pw / 2, py + ph / 2 + 10);
+      c.moveTo(px + pw / 2 - 9, py + ph / 2); c.lineTo(px + pw / 2 + 9, py + ph / 2);
+      c.moveTo(px + pw / 2, py + ph / 2 - 9); c.lineTo(px + pw / 2, py + ph / 2 + 9);
       c.stroke();
 
       c.fillStyle = '#edf1f7';
       c.font = 'bold 11px Cairo, sans-serif';
       c.textAlign = 'right';
-      c.fillText(`معاينة مسطحة · ${refRoll.name}`, px + pw, py - 10);
+      c.fillText(`معاينة مسطحة (1:1) · ${roll.name}`, bx + boxW - 10, by + 20);
+      const ty = by + maxPh + 56;
       c.font = '10.5px Cairo, sans-serif';
       c.fillStyle = '#cbd5e1';
-      c.fillText(`المحيط: ${uv.circumferenceM.toFixed(2)} م · القطر: ${uv.diameterCm} سم`, px + pw, py + ph + 20);
-      c.fillText(`الوحدة: ${(uv.effectiveRepeatWidthM * 100).toFixed(1)}×${(uv.effectiveRepeatLengthM * 100).toFixed(1)} سم`, px + pw, py + ph + 38);
-      c.fillText(`المركز u=${Math.round(rCenter.uCm)} · v=${rCenter.vCm.toFixed(1)} سم`, px + pw, py + ph + 56);
+      c.fillText(`المحيط: ${uv.circumferenceM.toFixed(2)} م · القطر: ${uv.diameterCm} سم`, bx + boxW - 10, ty);
+      c.fillText(`الارتفاع: ${uv.heightM.toFixed(2)} م · واجهة: ${Math.round(visVCm)} سم`, bx + boxW - 10, ty + 18);
+      c.fillText(`الوحدة: ${uv.repeatWidthCmDisplay}×${uv.repeatLengthCmDisplay} سم`, bx + boxW - 10, ty + 36);
+      c.fillText(`المركز u=${Math.round(rCenter.uCm)} · v=${rCenter.vCm.toFixed(1)} سم`, bx + boxW - 10, ty + 54);
       c.fillStyle = resolved.isCustomUpload ? '#79ebd5' : '#d4af37';
-      c.fillText(`هوية: ${resolved.isCustomUpload ? 'رول مخصص مستقل' : 'مرتبط بتصميم'}`, px + pw, py + ph + 74);
+      c.fillText(`هوية: ${resolved.isCustomUpload ? 'رول مخصص مستقل' : 'مرتبط بتصميم'}`, bx + boxW - 10, ty + 72);
+    }
+
+    // Export subtle showroom caption watermark
+    if (isExport) {
+      c.textAlign = 'right';
+      c.fillStyle = template === 'bright' && !strictNeutral ? 'rgba(20,25,35,0.68)' : 'rgba(237,241,247,0.72)';
+      c.font = 'bold 18px Cairo, sans-serif';
+      c.fillText(`${project.collectionName || 'معرض الرولات'}`, W - marginX, 46);
     }
   }
 
+  // Kept for backward compatibility with callers; pixel-exact sampling now runs inside drawCylinderRollBody
   function drawTransposedColumn(surf, vy, outH) {
     const tmp = document.createElement('canvas');
     tmp.width = 1;
     tmp.height = Math.max(1, outH);
     const tcx = tmp.getContext('2d');
-    const src = surf.getContext('2d').getImageData(0, vy, surf.width, 1).data;
+    const src = surf.getContext('2d').getImageData(0, clamp(vy, 0, surf.height - 1), surf.width, 1).data;
     const id = tcx.createImageData(1, tmp.height);
     for (let y = 0; y < tmp.height; y++) {
-      const ux = clamp(Math.floor((y / tmp.height) * surf.width), 0, surf.width - 1);
-      const si = ux * 4;
+      const f = (y / Math.max(1, tmp.height - 1)) * (surf.width - 1);
+      const x0 = Math.floor(f);
+      const x1 = Math.min(surf.width - 1, x0 + 1);
+      const t = f - x0;
+      const i0 = x0 * 4;
+      const i1 = x1 * 4;
       const di = y * 4;
-      id.data[di] = src[si];
-      id.data[di + 1] = src[si + 1];
-      id.data[di + 2] = src[si + 2];
+      id.data[di] = Math.round(src[i0] * (1 - t) + src[i1] * t);
+      id.data[di + 1] = Math.round(src[i0 + 1] * (1 - t) + src[i1 + 1] * t);
+      id.data[di + 2] = Math.round(src[i0 + 2] * (1 - t) + src[i1 + 2] * t);
       id.data[di + 3] = 255;
     }
     tcx.putImageData(id, 0, 0);
@@ -2329,18 +3170,18 @@ import { makeQrSvg } from './qrHelper.js';
           curRoll.customSku = cleaned;
           renderAll();
         };
-        panel.querySelector('#scalePhysicalBtn').onclick = () => { pushUndo(); curRoll.scaleMode = 'physical'; renderAll(); };
-        panel.querySelector('#scaleCountBtn').onclick = () => { pushUndo(); curRoll.scaleMode = 'repeat_count'; renderAll(); };
-        panel.querySelector('#grHeightM').onchange = e => { pushUndo(); curRoll.heightM = clampNumber(e.target.value, GALLERY_LIMITS.MIN_HEIGHT_M, GALLERY_LIMITS.MAX_HEIGHT_M, 4.0); curRoll.fabricWidthCm = curRoll.heightM * 100; renderAll(); };
+        panel.querySelector('#scalePhysicalBtn').onclick = () => { pushUndo(); Object.assign(curRoll, applyRollRepeatUpdate(curRoll, { scaleMode: 'physical' })); renderAll(); };
+        panel.querySelector('#scaleCountBtn').onclick = () => { pushUndo(); Object.assign(curRoll, applyRollRepeatUpdate(curRoll, { scaleMode: 'repeat_count' })); renderAll(); };
+        panel.querySelector('#grHeightM').onchange = e => { pushUndo(); Object.assign(curRoll, applyRollRepeatUpdate(curRoll, { heightM: +e.target.value })); renderAll(); };
         panel.querySelector('#grDiamCm').onchange = e => { pushUndo(); curRoll.diameterCm = clampNumber(e.target.value, GALLERY_LIMITS.MIN_DIAMETER_CM, GALLERY_LIMITS.MAX_DIAMETER_CM, 40); renderAll(); };
         if (curRoll.scaleMode === 'repeat_count') {
-          panel.querySelector('#grRepCountV').onchange = e => { pushUndo(); curRoll.repeatCountVertical = clampNumber(e.target.value, GALLERY_LIMITS.MIN_REPEAT_COUNT, GALLERY_LIMITS.MAX_REPEAT_COUNT, 6); renderAll(); };
-          panel.querySelector('#grAspectLock').onchange = e => { pushUndo(); curRoll.aspectLocked = e.target.checked; renderAll(); };
+          panel.querySelector('#grRepCountV').onchange = e => { pushUndo(); Object.assign(curRoll, applyRollRepeatUpdate(curRoll, { repeatCountVertical: +e.target.value })); renderAll(); };
+          panel.querySelector('#grAspectLock').onchange = e => { pushUndo(); Object.assign(curRoll, applyRollRepeatUpdate(curRoll, { aspectLocked: e.target.checked })); renderAll(); };
         } else {
-          panel.querySelector('#grRepW').onchange = e => { pushUndo(); curRoll.repeatWidthCm = clampNumber(e.target.value, GALLERY_LIMITS.MIN_REPEAT_CM, GALLERY_LIMITS.MAX_REPEAT_CM, 80); renderAll(); };
-          panel.querySelector('#grRepL').onchange = e => { pushUndo(); curRoll.repeatLengthCm = clampNumber(e.target.value, GALLERY_LIMITS.MIN_REPEAT_CM, GALLERY_LIMITS.MAX_REPEAT_CM, 40); renderAll(); };
+          panel.querySelector('#grRepW').onchange = e => { pushUndo(); Object.assign(curRoll, applyRollRepeatUpdate(curRoll, { repeatWidthCm: +e.target.value })); renderAll(); };
+          panel.querySelector('#grRepL').onchange = e => { pushUndo(); Object.assign(curRoll, applyRollRepeatUpdate(curRoll, { repeatLengthCm: +e.target.value })); renderAll(); };
         }
-        panel.querySelector('#grOrient').onchange = e => { pushUndo(); curRoll.orientationDeg = +e.target.value; renderAll(); };
+        panel.querySelector('#grOrient').onchange = e => { pushUndo(); Object.assign(curRoll, applyRollOrientationUpdate(curRoll, +e.target.value)); renderAll(); };
         panel.querySelector('#rollSign').onchange = e => { pushUndo(); curRoll.windingSign = +e.target.value; render(); };
         panel.querySelector('#rollRot').oninput = e => { curRoll.rotationDeg = +e.target.value; e.target.previousElementSibling.querySelector('b').textContent = `${curRoll.rotationDeg}°`; render(); };
         panel.querySelector('#btnTakeSample').onclick = () => openSampleModal({ mode: 'roll', galleryRollId: curRoll.id });
