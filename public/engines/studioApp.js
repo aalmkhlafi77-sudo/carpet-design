@@ -12,7 +12,7 @@ import {
   kelvinToRgbTint,
   computePhysicalWeaveFrequency,
   buildPileWeaveTileData,
-  applyContrastAndSharpen
+  applyContrastAndSharpen, normalizeCropRect, deltaE2000
 } from './rollGalleryMath.js';
 
 import {
@@ -46,7 +46,8 @@ import {
 } from './designCommercialBridge.js';
 
 import { makeQrSvg } from './qrHelper.js';
-import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './gallerySurface.js';
+import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface, buildPlainCarpetTile } from './gallerySurface.js';
+import {FLOOR_MODES,CAMERA_PRESETS,QUALITY_PRESETS,LABEL_MODES,DISPLAY_PRESETS,normalizeGallerySettings,clampGalleryLighting,floorUvRepeat,resolveGalleryExportDimensions} from './galleryOptions.js';
 
 (() => {
   'use strict';
@@ -469,7 +470,8 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
         ]
       },
       gallery: {
-        template: 'neutral',
+        template: 'warm',
+        floorMode: 'full',
         decorCount: 2,
         distance: 1.0,
         compareLocked: true,
@@ -526,6 +528,10 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
       if (!Number.isFinite(d.pileHeightMm)) d.pileHeightMm = 11;
       if (!d.material) d.material = 'بولي بروبيلين هيت ست عالي الكثافة';
     });
+    if(proj.gallery) {
+      if(proj.gallery.floorMode===undefined && proj.gallery.template==='neutral') proj.gallery.template='warm';
+      proj.gallery=normalizeGallerySettings(proj.gallery);
+    }
     proj.gallery?.rolls?.forEach(r => {
       if (!Number.isFinite(r.heightM)) r.heightM = (r.fabricWidthCm || 400) / 100;
       if (!Number.isFinite(r.diameterCm)) r.diameterCm = 40;
@@ -939,8 +945,7 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
           linkedAt: new Date().toISOString()
         };
       } else {
-        sourceZones = resolved.zones
-          .filter(z => !(z.x + z.w <= cutU || z.x >= cutU + wCm || z.y + z.h <= cutV || z.y >= cutV + hCm))
+        sourceZones = [resolved.primaryZone].filter(Boolean)
           .map(z => ({ zoneId: z.id, name: z.name, designId: z.designId, colorwayId: z.colorwayId, colorwayVersion: z.colorwayVersion }));
         const pDesign = resolved.primaryZone?.design || getActiveDesign(project);
         const pCw = resolved.primaryZone?.colorway || getColorway(pDesign, pDesign.activeColorwayId);
@@ -1242,95 +1247,17 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
   async function buildGalleryRollBands(resolved, uv, maxDim, contrast, preserveColor, opts = {}) {
     const project = opts.project || state;
     const heightCm = uv.heightM * 100;
-    const cacheKey = `${resolved.signature}|h${heightCm.toFixed(1)}|o${uv.orientationDeg}|rw${uv.effectiveRepeatWidthM.toFixed(3)}|rl${uv.effectiveRepeatLengthM.toFixed(3)}|d${maxDim}|c${contrast.toFixed(2)}|p${preserveColor ? 1 : 0}`;
+    const cacheKey = `${resolved.signature}|h${heightCm.toFixed(1)}|o${uv.orientationDeg}|rw${uv.effectiveRepeatWidthM.toFixed(3)}|rl${uv.effectiveRepeatLengthM.toFixed(3)}|d${maxDim}|c${contrast.toFixed(2)}|p${preserveColor ? 1 : 0}|crop${JSON.stringify(resolved.galleryRoll?.cropRect)}|plain${resolved.galleryRoll?.plainCarpet}:${resolved.galleryRoll?.plainDetail}`;
     if (!opts.fresh && galleryBandCache.has(cacheKey)) {
       return galleryBandCache.get(cacheKey);
     }
 
-    const bands = [];
-    if (resolved.isCustomUpload && resolved.customDataUrl) {
-      const img = await loadImage(resolved.customDataUrl);
-      if (img) {
-        const buf = extractGalleryBandBuffer(img, uv.orientationDeg || 0, maxDim, contrast, preserveColor);
-        bands.push({
-          y0Cm: 0,
-          y1Cm: heightCm,
-          repVCm: Math.max(10, uv.effectiveRepeatWidthM * 100),
-          repUCm: Math.max(10, uv.effectiveRepeatLengthM * 100),
-          offVCm: 0,
-          offUCm: 0,
-          isRug: false,
-          isPrimary: true,
-          ...buf
-        });
-      }
-    } else {
-      const zones = [...(resolved.zones || [])].sort((a, b) => (a.x || 0) - (b.x || 0));
-      const origTotal = Math.max(1, zones.reduce((acc, z) => Math.max(acc, (z.x || 0) + (z.w || 0)), 0));
-      const primaryZone = zones.find(z => z.id === resolved.targetZoneId) || zones.reduce((best, z) => (!best || z.w > best.w ? z : best), null);
-
-      // Compute vertical border adaptation so tall rolls (e.g. 5m) have NO black gap
-      // and short rolls (e.g. 2.2m) keep crisp proportional borders
-      const borderZones = zones.filter(z => z !== primaryZone);
-      const borderSumOrig = borderZones.reduce((acc, z) => acc + Math.max(0, z.w || 0), 0);
-      const maxBorderBudget = heightCm * 0.36;
-      const borderScale = borderSumOrig > 0 && borderSumOrig > maxBorderBudget ? maxBorderBudget / borderSumOrig : 1;
-
-      const mapped = [];
-      if (zones.length === 1 || !primaryZone) {
-        for (const z of zones) {
-          const y0 = ((z.x || 0) / origTotal) * heightCm;
-          const y1 = (((z.x || 0) + (z.w || 0)) / origTotal) * heightCm;
-          mapped.push({ z, y0, y1, isPrimary: z === primaryZone });
-        }
-      } else {
-        const leftBorders = zones.filter(z => z !== primaryZone && (z.x || 0) < (primaryZone.x || 0));
-        const rightBorders = zones.filter(z => z !== primaryZone && (z.x || 0) > (primaryZone.x || 0));
-        let topCursor = 0;
-        for (const z of leftBorders) {
-          const bh = Math.max(4, (z.w || 20) * borderScale);
-          mapped.push({ z, y0: topCursor, y1: topCursor + bh, isPrimary: false });
-          topCursor += bh;
-        }
-        const botTotal = rightBorders.reduce((acc, z) => acc + Math.max(4, (z.w || 20) * borderScale), 0);
-        const midEnd = Math.max(topCursor + 10, heightCm - botTotal);
-        mapped.push({ z: primaryZone, y0: topCursor, y1: midEnd, isPrimary: true });
-        let botCursor = midEnd;
-        for (const z of rightBorders) {
-          const bh = Math.max(4, (z.w || 20) * borderScale);
-          mapped.push({ z, y0: botCursor, y1: Math.min(heightCm, botCursor + bh), isPrimary: false });
-          botCursor += bh;
-        }
-        if (mapped.length) mapped[mapped.length - 1].y1 = heightCm;
-      }
-
-      for (const entry of mapped) {
-        const { z, y0, y1, isPrimary } = entry;
-        const ref = resolveDesignAndColorway(project, z.designId, z.colorwayId);
-        if (!ref.ok) continue;
-        const rawTile = await renderTextureCanvas(ref.design, ref.colorway.id, { project, ...opts });
-        if (!rawTile) continue;
-        const rotDeg = isPrimary ? (uv.orientationDeg || 0) : (z.rotDeg || 0);
-        const buf = extractGalleryBandBuffer(rawTile, rotDeg, maxDim, contrast, preserveColor);
-        const swap = isPrimary ? uv.isRotated90 : (((rotDeg % 180) + 180) % 180 !== 0);
-        let repVCm = swap ? Math.max(10, z.repeatHCm || 40) : Math.max(10, z.repeatWCm || 80);
-        let repUCm = swap ? Math.max(10, z.repeatWCm || 80) : Math.max(10, z.repeatHCm || 40);
-        if (isPrimary) {
-          repVCm = Math.max(10, uv.effectiveRepeatWidthM * 100);
-          repUCm = Math.max(10, uv.effectiveRepeatLengthM * 100);
-        }
-        bands.push({
-          y0Cm: y0,
-          y1Cm: y1,
-          repVCm,
-          repUCm,
-          offVCm: z.offsetY || 0,
-          offUCm: z.anchor === 'zone' ? y0 + (z.offsetX || 0) : (z.offsetX || 0),
-          isRug: ref.design.type === 'rug',
-          isPrimary,
-          ...buf
-        });
-      }
+    const bands=[];
+    const tile=await getGalleryUnit(resolved,resolved.galleryRoll||{},uv.orientationDeg,{project,...opts},null);
+    if(tile){
+      const buf=extractGalleryBandBuffer(tile,0,maxDim,contrast,preserveColor);
+      bands.push({y0Cm:0,y1Cm:heightCm,repVCm:uv.effectiveRepeatWidthM*100,
+        repUCm:uv.effectiveRepeatLengthM*100,offVCm:0,offUCm:0,isRug:false,isPrimary:true,...buf});
     }
 
     if (galleryBandCache.size > 48) {
@@ -1822,19 +1749,31 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
     c.drawImage(tmp, cx - halfW, capCy - halfH);
   }
 
-  // Gallery-only adapter. The same physical atlas serves the 3D body, flat inset and samples.
+  // Gallery uses only its own target design/colorway; base roll borders remain in base-roll editor.
+  async function getGalleryUnit(resolved, roll, angle, opts={}, lighting=null) {
+    const z=resolved.primaryZone||resolved.zones?.find(v=>v.id===resolved.targetZoneId);
+    const raw=resolved.isCustomUpload?await loadImage(resolved.customDataUrl):
+      z?.ok?await renderTextureCanvas(z.design,z.colorwayId,opts):null;
+    if(!raw)return null;
+    const crop=normalizeCropRect(roll.cropRect);
+    const sw=raw.naturalWidth||raw.width,sh=raw.naturalHeight||raw.height;
+    const scale=Math.min(1,2048/Math.max(sw*crop.width,sh*crop.height));
+    const cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(sw*crop.width*scale));cv.height=Math.max(1,Math.round(sh*crop.height*scale));
+    const ctx=cv.getContext('2d');ctx.imageSmoothingQuality='high';
+    ctx.drawImage(raw,sw*crop.x,sh*crop.y,sw*crop.width,sh*crop.height,0,0,cv.width,cv.height);
+    if(lighting&&!lighting.preserveOriginalColor)applyContrastAndSharpen(ctx,cv.width,cv.height,lighting.contrast,clampNumber(roll.detailSharpness,0,1,0));
+    return getRotatedTileCanvas(roll.plainCarpet?buildPlainCarpetTile(cv,clampNumber(roll.plainDetail,0,1,.75)):cv,angle);
+  }
   async function renderGalleryPhysicalSurface(resolved, uv, rect, width, height, project, opts = {}) {
     return paintGallerySurface({
       resolved, uv, rect, width, height, baseWidthCm: project.roll.widthCm,
-      fetchTile: async (zone, angle) => {
-        const raw = zone
-          ? await renderTextureCanvas(zone.design, zone.colorwayId, { project, ...opts })
-          : await loadImage(resolved.customDataUrl);
-        return raw ? getRotatedTileCanvas(raw, angle) : null;
-      }
+      fetchTile: async (_zone, angle) => opts.unit || getGalleryUnit(resolved,resolved.galleryRoll||{},angle,{project,...opts},opts.lighting)
     });
   }
 
+  let lastGalleryCamera=null, galleryProbe=null, galleryCompareSpin=0, galleryDrag=null;
+  const galleryMultiSelected=new Set();
+  let galleryReplaceId=null;
   let galleryRenderRevision = 0;
   let galleryFallbackWarned = false;
   let galleryModulePromise;
@@ -1843,12 +1782,12 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
     const revision = editor ? ++galleryRenderRevision : 0;
     if (editor) canvas.dataset.galleryRenderer='rendering';
     const isCurrent = () => !editor || (revision === galleryRenderRevision && currentStage === 'gallery');
-    const strictNeutral = Boolean(neutralLight);
+    const g=normalizeGallerySettings(project.gallery);
+    const strictNeutral = Boolean(neutralLight || g.lighting.preserveOriginalColor || g.lighting.displayMode==='accurate');
     const list = project.gallery.rolls.slice(0, GALLERY_LIMITS.MAX_ROLLS);
     if (!list.length) { c.fillStyle='#111722'; c.fillRect(0,0,W,H); galleryHitBoxes=[]; return; }
     const selected = list.find(r => r.id === selectedGalleryRollId) || list[0];
     const template = project.gallery.template || 'warm';
-    const g=project.gallery;
     const frame=document.createElement('canvas');frame.width=W;frame.height=H;
     const f=frame.getContext('2d');
     try {
@@ -1856,41 +1795,56 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
       if (!isCurrent()) return;
       const rows=[];
       for(const roll of list) {
-        const eff = effectiveGalleryRoll(project, roll);
+        const eff = {...effectiveGalleryRoll(project, roll)};
+        if(roll.id===selected.id && editor)eff.rotationDeg=(Number(eff.rotationDeg)||0)+galleryCompareSpin;
         const uv=computeRollUvMetrics(eff);
         const resolved=resolveRollAppearance(project,roll.id);
         const rect=gallerySurfaceRect(eff,uv);
-        const size=surfaceTextureSize(rect,editor?(list.length>8?1024:1536):2048);
-        const surface=await renderGalleryPhysicalSurface(resolved,uv,rect,size.width,size.height,project,opts);
+        const quality=QUALITY_PRESETS.find(x=>x[0]===g.qualityPreset)[2];
+        const maxDim=editor?Math.min(quality,list.length>8?1536:2048):Math.min(quality===1024?1536:2048,2048);
+        const size=surfaceTextureSize(rect,maxDim);
+        const lighting=strictNeutral?{...g.lighting,preserveOriginalColor:true}:g.lighting;
+        const unit=await getGalleryUnit(resolved,eff,uv.orientationDeg,{project,...opts},lighting);
+        const surface=await renderGalleryPhysicalSurface(resolved,uv,rect,size.width,size.height,project,{...opts,unit,lighting});
+        let floorTile=null, original=null;
+        if(roll.id===selected.id) {
+          floorTile=g.floorMode!=='showroom'?await getGalleryUnit(resolved,eff,floorUvRepeat(eff,52,38,g.floorRotationDeg).orientationDeg,{project,...opts},lighting):null;
+          if(editor && g.viewPreset==='compare') original=await getGalleryUnit(resolved,eff,uv.orientationDeg,{project,...opts},null);
+        }
         if(!isCurrent())return;
-        rows.push({roll:eff,uv,resolved,surface});
+        rows.push({roll:eff,uv,resolved,surface,floorTile,unit,original});
       }
-      const panelW=editor?Math.min(175,Math.round(W*.19)):0;
+      const compare=editor&&g.viewPreset==='compare';
+      const panelW=editor?Math.min(compare?310:175,Math.round(W*(compare?.35:.19))):0;
       const sceneW=W-panelW;
       const columns=Math.min(list.length,Math.max(1,Math.floor(W/(editor?152:210))));
       const legendRows=Math.ceil(list.length/columns);
       const labelHeight=editor?33:48;
-      const legendH=legendRows*labelHeight+12;
+      const hasLegend=['numbers','names'].includes(g.labelMode);
+      const legendH=hasLegend?legendRows*labelHeight+12:0;
       const sceneH=H-legendH;
       const result=module.renderThreeGallery({rows,width:sceneW,height:sceneH,template,neutral:strictNeutral,
-        zoom:editor?viewZoom:1,decorCount:g.decorCount,spacingCm:2});
+        zoom:editor?viewZoom:1,settings:g,selectedId:selected.id});
       if(!isCurrent())return;
       f.fillStyle='#10151e';f.fillRect(0,0,W,H);
       f.drawImage(result.canvas,0,0);
+      if(editor)lastGalleryCamera=result.cameraSpec;
+      if(g.showCollectionTitle&&g.labelMode!=='clean'){f.fillStyle='rgba(12,16,23,.83)';f.fillRect(sceneW*.23,9,sceneW*.54,28);f.textAlign='center';f.fillStyle='#f4e4b2';f.font='bold 15px Cairo,sans-serif';f.fillText(g.collectionTitle||project.collectionName||'معرض الرولات',sceneW/2,28,sceneW*.50);}
+      if(g.showHeightIndicator&&g.labelMode!=='clean'&&['front','angled','full_showroom'].includes(g.viewPreset)){const tall=result.bounds.reduce((a,b)=>a.h>b.h?a:b);const x=24,y=tall.y,b=y+tall.h;f.strokeStyle='#efece6';f.lineWidth=1.4;f.beginPath();f.moveTo(x,y);f.lineTo(x,b);f.moveTo(x-5,y+7);f.lineTo(x,y);f.lineTo(x+5,y+7);f.moveTo(x-5,b-7);f.lineTo(x,b);f.lineTo(x+5,b-7);f.stroke();f.fillStyle='#111722';f.fillRect(x+5,(y+b)/2-10,74,22);f.fillStyle='#fff';f.textAlign='left';f.font='bold 12px Cairo,sans-serif';f.fillText(result.layout.maxHeightM.toFixed(2)+' m',x+10,(y+b)/2+5);}
       // Reference showroom numbering: no crowding of full descriptions between tight rolls.
       const hits=[];
       const markerR=editor?9:14;
       for(let i=0;i<result.bounds.length;i++){
         const b=result.bounds[i], active=editor&&b.id===selected.id;
         const cx=b.cx, cy=b.baseY+markerR+6;
-        if(active){
+        if(active&&g.labelMode!=='clean'){
           f.strokeStyle='#20c5a8';f.lineWidth=1.6;
           f.strokeRect(b.x-2,b.y-2,b.w+4,b.h+4);
           f.strokeStyle='#f36b65';f.beginPath();
           f.moveTo(b.center.x-5,b.center.y);f.lineTo(b.center.x+5,b.center.y);
           f.moveTo(b.center.x,b.center.y-5);f.lineTo(b.center.x,b.center.y+5);f.stroke();
         }
-        if(cx>=markerR&&cx<=sceneW-markerR&&cy<=sceneH-markerR){
+        if(hasLegend&&cx>=markerR&&cx<=sceneW-markerR&&cy<=sceneH-markerR){
           f.fillStyle=active?'#d4af37':'#10151e';f.strokeStyle='#d4af37';f.lineWidth=1.3;
           f.beginPath();f.arc(cx,cy,markerR,0,Math.PI*2);f.fill();f.stroke();
           f.fillStyle=active?'#111722':'#f4db9a';f.font=`bold ${editor?10:15}px Cairo,sans-serif`;
@@ -1901,13 +1855,13 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
       f.textBaseline='alphabetic';
       // Compact legend uses measured cell widths, independent of roll diameter.
       const cellW=W/columns;
-      for(let i=0;i<rows.length;i++){
+      if(hasLegend)for(let i=0;i<rows.length;i++){
         const row=rows[i],x=(i%columns)*cellW,y=sceneH+Math.floor(i/columns)*labelHeight+7;
         f.fillStyle='#1b2430';f.fillRect(x+3,y,cellW-6,labelHeight-3);
         f.textAlign='right';f.fillStyle='#f0e1ae';f.font=`bold ${editor?11:16}px Cairo,sans-serif`;
         f.fillText(`${i+1}. ${row.roll.name}`,x+cellW-9,y+(editor?12:18),cellW-16);
         f.fillStyle='#c1cbda';f.font=`${editor?9:13}px Cairo,sans-serif`;
-        f.fillText(`${row.resolved.identity.sku}  ·  ${row.uv.heightM.toFixed(2)} m / Ø ${row.uv.diameterCm} cm`,x+cellW-9,y+(editor?24:36),cellW-16);
+        if(editor||g.exportSku)f.fillText(`${row.resolved.identity.sku}  ·  ${row.uv.heightM.toFixed(2)} m / Ø ${row.uv.diameterCm} cm`,x+cellW-9,y+(editor?24:36),cellW-16);
         hits.push({id:row.roll.id,x:x+3,y,w:cellW-6,h:labelHeight-3});
       }
       if(editor){
@@ -1916,6 +1870,14 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
         f.fillStyle='#111722';f.fillRect(bx,top,bw,sceneH-28);
         f.strokeStyle='#2d3745';f.strokeRect(bx,top,bw,sceneH-28);
         const {surface,uv,roll,resolved}=row;
+        if(compare){
+          const sw=bw-20,sh=Math.min(150,(sceneH-158)/2);
+          const drawUnit=(tile,y,label)=>{if(!tile)return;const scale=Math.min(sw/tile.width,sh/tile.height);f.textAlign='center';f.fillStyle='#e8edf5';f.font='bold 12px Cairo,sans-serif';f.fillText(label,bx+bw/2,y+13);f.drawImage(tile,bx+(bw-tile.width*scale)/2,y+20,tile.width*scale,tile.height*scale);};
+          drawUnit(row.original,top+2,'1. الخامة الأصلية');drawUnit(row.unit,top+sh+28,'2. الخامة المعالجة');
+          const rgb=tile=>Array.from(tile.getContext('2d').getImageData(Math.floor(tile.width/2),Math.floor(tile.height/2),1,1).data.slice(0,3));
+          if(row.original&&row.unit){const orig=rgb(row.original),processed=rgb(row.unit);const hex=v=>'#'+v.map(n=>n.toString(16).padStart(2,'0')).join('');f.fillStyle='#e8edf5';f.textAlign='center';f.font='12px Cairo,sans-serif';f.fillText(hex(orig)+' → '+hex(processed)+'  ΔE '+deltaE2000(orig,processed).toFixed(2),bx+bw/2,top+2*sh+64,bw-12);}
+          f.fillText('3. المجسم ثلاثي الأبعاد في المشهد',bx+bw/2,top+2*sh+86,bw-12);
+        }else{
         // Center half of the SAME atlas; preserve physical width/height ratio.
         const arc=uv.circumferenceM*50, hCm=uv.heightM*100;
         const sc=Math.min((bw-20)/arc,(sceneH-172)/hCm);
@@ -1934,9 +1896,10 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
           `التكرار: ${uv.repeatWidthCmDisplay} × ${uv.repeatLengthCmDisplay}`,
           `u=${center.uCm.toFixed(0)} · v=${center.vCm.toFixed(1)} سم`,resolved.isCustomUpload?'رول مخصص مستقل':'مرتبط بتصميم'];
         lines.forEach((line,i)=>f.fillText(line,bx+bw-8,py+ph+17+i*15,bw-16));
+        }
       } else {
-        f.textAlign='right';f.fillStyle='#f2ead6';f.font='bold 19px Cairo,sans-serif';
-        f.fillText(project.collectionName || 'معرض الرولات',W-22,31,W-44);
+        if(g.exportLogo){try{const logo=await loadImage(g.exportLogo);if(logo){const sc=Math.min(W*.12/logo.width,H*.09/logo.height);f.drawImage(logo,12,12,logo.width*sc,logo.height*sc);}}catch{}}
+        if(g.exportWatermark){f.textAlign='right';f.fillStyle='#f2ead6';f.font='bold 19px Cairo,sans-serif';f.fillText(g.exportWatermark,W-22,H-12,W-44);}
       }
       c.drawImage(frame,0,0);
       if(editor) {galleryHitBoxes=hits;canvas.dataset.galleryRenderer='webgl';}
@@ -1992,7 +1955,7 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
     const sumDM = effRolls.reduce((s, r) => s + clampNumber(r.diameterCm, GALLERY_LIMITS.MIN_DIAMETER_CM, GALLERY_LIMITS.MAX_DIAMETER_CM, 40) / 100, 0);
     const effectiveMaxHeightM = maxHM + maxDM * capFactor * 1.15;
     const pxPerMByH = (maxAvailH * 0.93) / Math.max(0.5, effectiveMaxHeightM);
-    const spacingCm = 2; // ROKA compact default
+    const spacingCm = normalizeGallerySettings(g).spacingCm;
     const layout = computeGalleryRowLayout(effRolls, spacingCm, 34, availW / Math.max(1, H));
 
     const pxPerMByW = (availW * 0.90) / Math.max(0.8, layout.totalSpanM);
@@ -3144,7 +3107,7 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
         }
       }
     } else if (currentStage === 'gallery') {
-      const g = state.gallery;
+      const g = Object.assign(state.gallery,normalizeGallerySettings(state.gallery));
       const curRoll = g.rolls.find(r => r.id === selectedGalleryRollId) || g.rolls[0];
       if (curRoll) selectedGalleryRollId = curRoll.id;
       const curIdx = g.rolls.findIndex(r => r.id === selectedGalleryRollId);
@@ -3154,6 +3117,12 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
       const tDesign = state.designs.find(x => x.id === tZone?.designId) || d;
       const uv = curRoll ? computeRollUvMetrics(effectiveGalleryRoll(state,curRoll)) : null;
       const idInfo = resolved?.identity;
+      const optionList=(items,value)=>items.map(([v,label])=>`<option value="${esc(v)}" ${String(v)===String(value)?'selected':''}>${esc(label)}</option>`).join('');
+      const lightControls=[['exposure','التعريض',.5,1.6,.01],['ambientIntensity','الضوء المحيطي',0,1.5,.05],['directIntensity','الضوء المباشر',0,2,.05],['envIntensity','ضوء البيئة',0,1,.05],['temperatureK','حرارة اللون K',3000,7500,100],['contrast','التباين',.7,1.5,.01]];
+      const crop=normalizeCropRect(curRoll?.cropRect);
+      const openSections=[...panel.querySelectorAll("details")].map(el=>el.open);
+      const validIds=new Set(g.rolls.map(r=>r.id));
+      for(const id of galleryMultiSelected)if(!validIds.has(id))galleryMultiSelected.delete(id);
 
       panel.innerHTML = `
         <div class="section-block">
@@ -3161,13 +3130,61 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
           <select id="gTpl">
             <option value="warm" ${g.template === 'warm' ? 'selected' : ''}>معرض دافئ</option>
             <option value="bright" ${g.template === 'bright' ? 'selected' : ''}>صالة مشرقة</option>
+            <option value="premium" ${g.template === 'premium' ? 'selected' : ''}>صالة فاخرة</option>
             <option value="neutral" ${g.template === 'neutral' ? 'selected' : ''}>استوديو محايد</option>
           </select>
+          <label>أرضية المعرض</label>
+          <select id="gFloorMode">${optionList(FLOOR_MODES,g.floorMode)}</select>
+          <div class="row"><button id="gFullFloor" class="teal">فرش بالرول المحدد</button><select id="gFloorRotation">${optionList([[0,'دوران 0°'],[90,'90°'],[180,'180°'],[270,'270°']],g.floorRotationDeg)}</select></div>
+          <label>زاوية العرض</label>
+          <select id="gView">${optionList(CAMERA_PRESETS,g.viewPreset)}</select>
+          <div class="row"><button id="gSaveCamera">حفظ الزاوية</button><button id="gCenterCamera">توسيط</button></div>
+          <div class="row">
+            <div><label>عدد الرولات (1–16)</label><input type="number" id="gCount" min="1" max="16" value="${g.rolls.length}"></div>
+            <div><label>التباعد (سم)</label><input type="number" id="gSpacing" min="0" max="150" value="${g.spacingCm}"></div>
+          </div>
+          <div class="row"><button data-gspace="2">متلاصق</button><button data-gspace="4">متقارب</button><button data-gspace="8">تجاري</button><button data-gspace="24">متباعد</button></div>
+          <div class="row"><button id="gReference10">عرض 10 رولات</button><button id="gResetSettings">استعادة الإعدادات</button></div>
+          <details><summary>العرض والمنصة والتسميات</summary>
+            <label>عنوان المعرض</label><input id="gTitle" value="${esc(g.collectionTitle||state.collectionName||'')}">
+            <select id="gLabels">${optionList(LABEL_MODES,g.labelMode)}</select>
+            <label class="check-row"><input id="gShowTitle" type="checkbox" ${g.showCollectionTitle?'checked':''}>إظهار العنوان</label>
+            <label class="check-row"><input id="gHeightGauge" type="checkbox" ${g.showHeightIndicator?'checked':''}>مؤشر الارتفاع</label>
+            <label>جودة العرض</label><select id="gQuality">${optionList(QUALITY_PRESETS,g.qualityPreset)}</select>
+            <label>عدسة FOV</label><input type="number" id="gFov" min="22" max="58" value="${g.cameraFovDeg}">
+            <label>الرولات الديكورية لكل جانب</label><input type="number" id="gDecorCount" min="0" max="5" value="${g.decorCount}">
+            <label>إضاءة الخلفية</label><input type="number" id="gDecorLight" min="0" max="1.5" step=".05" value="${g.sideDecorLightIntensity}">
+          </details>
+          <details><summary>تخصيص الإضاءة ومطابقة الألوان</summary>
+            <select id="gLightMode">${optionList([['accurate','مطابقة لونية'],['realistic','معرض واقعي'],['commercial','تصوير تجاري']],g.lighting.displayMode)}</select>
+            <label class="check-row"><input id="gOriginalColor" type="checkbox" ${g.lighting.preserveOriginalColor?'checked':''}>حفظ اللون الأصلي</label>
+            ${lightControls.map(([key,label,min,max,step])=>`<label>${label}</label><input data-glight="${key}" type="number" min="${min}" max="${max}" step="${step}" value="${g.lighting[key]}">`).join('')}
+            <button id="gResetLight">استعادة الإضاءة</button>
+          </details>
+          <details><summary>التصدير الاحترافي</summary>
+            <div class="row"><select id="gExportFormat">${optionList([['png','PNG'],['jpeg','JPG'],['webp','WebP']],g.exportFormat)}</select><select id="gExportRes">${optionList([[1280,'HD'],[1920,'Full HD'],[2560,'2K'],[3840,'4K']],g.exportLongEdge)}</select></div>
+            <select id="gExportAspect">${optionList([[16/9,'16:9'],[4/3,'4:3'],[1,'1:1'],[.8,'4:5'],[9/16,'9:16']],g.exportAspect)}</select>
+            <label class="check-row"><input id="gExportSku" type="checkbox" ${g.exportSku?'checked':''}>تضمين المقاسات وSKU</label>
+            <label class="check-row"><input id="gExportClean" type="checkbox" ${g.exportClean?'checked':''}>صورة نظيفة بدون نصوص</label>
+            <label>علامة مائية</label><input id="gExportWatermark" value="${esc(g.exportWatermark||'')}">
+            <label>شعار التصدير</label><input id="gExportLogo" type="file" accept="image/png,image/jpeg,image/webp">
+            <button id="gClearLogo">إزالة الشعار</button>
+            <button id="gExportNow" class="primary">تصدير احترافي</button>
+            <button id="gSaveOutput">حفظ لقطة المعرض في المشروع</button>
+            ${(g.savedOutputs||[]).map(o=>`<div class="row"><button data-gdownload="${esc(o.id)}">${esc(o.name)}</button><button data-gdelete="${esc(o.id)}">حذف</button></div>`).join('')}
+          </details>
           <label class="check-row"><input type="checkbox" id="chkCompareLock" ${g.compareLocked ? 'checked' : ''} /> وضع مقارنة (تثبيت القطر والزاوية والإضاءة)</label>
           <div class="row">
             <button id="addRoll">+ رول مرتبط</button>
             <button class="teal" id="btnUploadCustomRoll">رفع رول مخصص</button>
           </div>
+          <div class="row"><select id="gCatalogSource"><option value="">إضافة من الكتالوج</option>${state.catalog.swatches.map(sw=>`<option value="${esc(sw.id)}">${esc(sw.code||sw.name||sw.id)}</option>`).join('')}</select><button id="gAddCatalog">إضافة</button></div>
+          <div class="row"><button id="gReplaceImage">استبدال صورة المحدد</button><button id="gMoveRight">يسارًا</button></div>
+          <details><summary>ترتيب الرولات والتخصيص الجماعي</summary>
+            <div class="row"><button id="gSelectAll">تحديد الكل</button><button id="gClearSelection">إلغاء التحديد</button></div>
+            ${g.rolls.map((r,i)=>`<label class="check-row"><input type="checkbox" data-gselect="${esc(r.id)}" ${galleryMultiSelected.has(r.id)?'checked':''}>${i+1}. ${esc(r.name)}</label>`).join('')}
+            <button id="gBulkApply">نسخ أبعاد وتكرار المحدد للمجموعة</button>
+          </details>
           <div class="row-3">
             <button id="dupRoll" class="btn-sm">نسخ</button>
             <button id="moveLeft" class="btn-sm">يمينًا</button>
@@ -3190,6 +3207,23 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
             <div class="metric-cell"><label>التكرار الرأسي</label><div>${uv.verticalRepeats.toFixed(2)} ×</div></div>
           </div>
 
+          <div><label>اسم الخامة</label><input id="gRollName" value="${esc(curRoll.name)}"></div>
+          <div><label>كود اللون</label><input id="gColorCode" value="${esc(curRoll.colorCode||'')}"></div>
+          <details><summary>قص الخامة ومعاينة 3×3</summary>
+            <div class="row"><div><label>يسار %</label><input id="gCropX" type="number" min="0" max="95" value="${Math.round(crop.x*100)}"></div><div><label>أعلى %</label><input id="gCropY" type="number" min="0" max="95" value="${Math.round(crop.y*100)}"></div></div>
+            <div class="row"><div><label>العرض %</label><input id="gCropW" type="number" min="5" max="100" value="${Math.round(crop.width*100)}"></div><div><label>الطول %</label><input id="gCropH" type="number" min="5" max="100" value="${Math.round(crop.height*100)}"></div></div>
+            <div class="row"><button id="gCropApply">تطبيق القص</button><button id="gCropReset">إلغاء القص</button></div>
+            <canvas id="gRepeatPreview" width="270" height="180" style="width:100%;height:auto"></canvas>
+          </details>
+          <details><summary>محاكاة النسيج والوبرة</summary>
+            <label class="check-row"><input id="gPlainCarpet" type="checkbox" ${curRoll.plainCarpet?'checked':''}>موكيت سادة — إزالة فواصل تكرار العينة</label>
+            <label>وضوح السادة</label><input type="number" data-gpile="plainDetail" min="0" max="1" step=".05" value="${clampNumber(curRoll.plainDetail,0,1,.75)}">
+            <label class="check-row"><input id="gPileEnabled" type="checkbox" ${curRoll.pileEnabled!==false?'checked':''}>محاكاة الوبرة</label>
+            <select id="gPileType">${optionList([['cut_pile','وبر مقصوص'],['loop_pile','وبر عقَد'],['flatweave','نسيج مسطح']],curRoll.pileType||'cut_pile')}</select>
+            ${[['pileIntensity','عمق الوبرة',0,1.5,.05,.55],['pileDensity','كثافة النسيج',.25,3,.05,1],['pileDirectionDeg','اتجاه الوبرة',0,360,5,12],['pileRoughness','الخشونة',.2,1,.05,.86],['pileSheen','اللمعان',0,1,.05,.18],['pileVariation','التفاوت السطحي',0,1,.05,.24],['edgeShadeIntensity','تظليل الحواف',0,1,.05,.38],['detailSharpness','حدة التفاصيل',0,1,.05,0]].map(([key,label,min,max,step,def])=>`<label>${label}</label><input type="number" data-gpile="${key}" min="${min}" max="${max}" step="${step}" value="${clampNumber(curRoll[key],min,max,def)}">`).join('')}
+            <label>دوران فحص مؤقت</label><input id="gInspectSpin" type="range" min="-180" max="180" value="${galleryCompareSpin}">
+            <button id="gResetSpin">إرجاع دوران الفحص</button>
+          </details>
           <div>
             <label>رمز SKU المستقل (ROKA-OI-01)</label>
             <input id="grCustomSku" class="mono" placeholder="${curRoll.isCustomUpload ? 'اتركه فارغًا أو أدخل رمزًا خاصًا (يُمنع FL-*)' : 'اختياري لتجاوز رمز التصميم'}" value="${esc(curRoll.customSku || '')}" />
@@ -3255,9 +3289,76 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
         </div>` : ''}
       `;
 
+      panel.querySelectorAll('details').forEach((el,i)=>{el.open=!!openSections[i];});
+      const on=(id,event,fn)=>{const el=panel.querySelector('#'+id);if(el)el.addEventListener(event,fn);};
+      const change=(id,key,parse=v=>v)=>on(id,'change',e=>{pushUndo();g[key]=parse(e.target.value);renderAll();});
+      const check=(id,key)=>on(id,'change',e=>{pushUndo();g[key]=e.target.checked;renderAll();});
+      change('gFloorMode','floorMode');change('gFloorRotation','floorRotationDeg',Number);
+      change('gView','viewPreset');change('gSpacing','spacingCm',v=>clampNumber(v,0,150,2));
+      change('gTitle','collectionTitle',v=>v.slice(0,100));change('gLabels','labelMode');
+      change('gQuality','qualityPreset');change('gFov','cameraFovDeg',v=>clampNumber(v,22,58,34));
+      change('gDecorCount','decorCount',v=>Math.round(clampNumber(v,0,5,2)));change('gDecorLight','sideDecorLightIntensity',v=>clampNumber(v,0,1.5,.65));
+      check('gShowTitle','showCollectionTitle');check('gHeightGauge','showHeightIndicator');
+      change('gExportFormat','exportFormat');change('gExportRes','exportLongEdge',Number);change('gExportAspect','exportAspect',Number);
+      check('gExportSku','exportSku');check('gExportClean','exportClean');change('gExportWatermark','exportWatermark',v=>v.slice(0,80));
+      on('gFullFloor','click',()=>{pushUndo();g.floorMode='full';renderAll();});
+      on('gSaveCamera','click',()=>{if(!lastGalleryCamera)return;pushUndo();g.customCamera=JSON.parse(JSON.stringify(lastGalleryCamera));g.viewPreset='custom';viewZoom=1;renderAll();});
+      on('gCenterCamera','click',()=>{pushUndo();g.viewPreset='front';viewZoom=1;renderAll();});
+      panel.querySelectorAll('[data-gspace]').forEach(el=>el.onclick=()=>{pushUndo();g.spacingCm=+el.dataset.gspace;renderAll();});
+      const countTo=n=>{
+        const target=Math.round(clampNumber(n,1,16,3));
+        if(target<g.rolls.length&&!confirm('سيتم حذف الرولات بعد العدد المحدد. متابعة؟')){renderAll();return;}
+        pushUndo();
+        const seed=[...g.rolls];
+        while(g.rolls.length<target){
+          const src=seed[g.rolls.length%Math.max(1,seed.length)]||curRoll;
+          const next=src?JSON.parse(JSON.stringify(src)):createGalleryRollSlot({id:uid('slot'),name:'رول',heightM:state.roll.widthCm/100,targetZoneId:state.roll.zones[0]?.id});
+          next.id=uid('slot');next.name='رول '+(g.rolls.length+1);g.rolls.push(next);
+        }
+        g.rolls=g.rolls.slice(0,target);if(!g.rolls.some(r=>r.id===selectedGalleryRollId))selectedGalleryRollId=g.rolls[0].id;renderAll();
+      };
+      on('gCount','change',e=>countTo(e.target.value));on('gReference10','click',()=>countTo(10));
+      on('gResetSettings','click',()=>{pushUndo();state.gallery=normalizeGallerySettings({rolls:g.rolls,template:'warm',compareLocked:g.compareLocked,savedOutputs:g.savedOutputs,floorMode:'full'});viewZoom=1;renderAll();});
+      on('gLightMode','change',e=>{pushUndo();g.lighting=clampGalleryLighting({displayMode:e.target.value});neutralLight=false;document.getElementById('chkNeutralLight').checked=false;renderAll();});
+      on('gOriginalColor','change',e=>{pushUndo();g.lighting={...g.lighting,preserveOriginalColor:e.target.checked,displayMode:e.target.checked?'accurate':'realistic'};renderAll();});
+      panel.querySelectorAll('[data-glight]').forEach(el=>el.onchange=()=>{pushUndo();g.lighting=clampGalleryLighting({...g.lighting,displayMode:'realistic',preserveOriginalColor:false,[el.dataset.glight]:+el.value});neutralLight=false;document.getElementById('chkNeutralLight').checked=false;renderAll();});
+      on('gResetLight','click',()=>{pushUndo();g.lighting=clampGalleryLighting({displayMode:'realistic'});renderAll();});
+      on('gExportNow','click',()=>document.getElementById('btnQuickExport').click());
+      on('gSaveOutput','click',async()=>{try{
+        const cv=document.createElement('canvas');cv.width=1280;cv.height=720;
+        const snap=JSON.parse(JSON.stringify(state));
+        await drawGalleryStage(cv.getContext('2d'),cv.width,cv.height,'export',snap);
+        const output={id:uid('gallery-output'),name:'معرض '+new Date().toLocaleString('ar-SA'),dataUrl:cv.toDataURL('image/jpeg',.88)};
+        if((g.savedOutputs||[]).length>=6)return toast('احذف لقطة محفوظة أولاً (الحد 6)',true);
+        pushUndo();g.savedOutputs=[...(g.savedOutputs||[]),output];renderProps();toast('تم حفظ لقطة المعرض في المشروع');
+      }catch(err){toast(err.message,true);}});
+      panel.querySelectorAll('[data-gdownload]').forEach(el=>el.onclick=()=>{const o=g.savedOutputs?.find(v=>v.id===el.dataset.gdownload);if(o){const a=document.createElement('a');a.href=o.dataUrl;a.download=o.id+'.jpg';a.click();}});
+      panel.querySelectorAll('[data-gdelete]').forEach(el=>el.onclick=()=>{pushUndo();g.savedOutputs=g.savedOutputs.filter(v=>v.id!==el.dataset.gdelete);renderProps();});
+      on('gExportLogo','change',async e=>{const file=e.target.files[0];if(!file)return;const v=await validateAndReadImageFile(file);if(!v.ok)return toast(v.error,true);pushUndo();g.exportLogo=v.dataUrl;renderAll();});
+      on('gClearLogo','click',()=>{pushUndo();delete g.exportLogo;renderAll();});
+      on('gMoveRight','click',()=>{if(curIdx<0||curIdx>=g.rolls.length-1)return;pushUndo();[g.rolls[curIdx],g.rolls[curIdx+1]]=[g.rolls[curIdx+1],g.rolls[curIdx]];renderAll();});
+      on('gSelectAll','click',()=>{g.rolls.forEach(r=>galleryMultiSelected.add(r.id));renderProps();});
+      on('gClearSelection','click',()=>{galleryMultiSelected.clear();renderProps();});
+      panel.querySelectorAll('[data-gselect]').forEach(el=>el.onchange=()=>{if(el.checked)galleryMultiSelected.add(el.dataset.gselect);else galleryMultiSelected.delete(el.dataset.gselect);});
+      on('gBulkApply','click',()=>{if(!curRoll||!galleryMultiSelected.size)return toast('حدد الرولات أولاً',true);pushUndo();const keys=['heightM','fabricWidthCm','diameterCm','repeatWidthCm','repeatLengthCm','scaleMode','repeatCountVertical','aspectLocked','orientationDeg'];for(const r of g.rolls)if(galleryMultiSelected.has(r.id))for(const key of keys)r[key]=curRoll[key];renderAll();});
+      on('gReplaceImage','click',()=>{if(curRoll){galleryReplaceId=curRoll.id;document.getElementById('hiddenCustomRoll').click();}});
+      on('gAddCatalog','click',async()=>{if(g.rolls.length>=GALLERY_LIMITS.MAX_ROLLS)return toast('بلغت الحد الأقصى',true);const sw=state.catalog.swatches.find(v=>v.id===panel.querySelector('#gCatalogSource').value);if(!sw)return toast('اختر عينة',true);try{const cv=await renderSwatchCanvas(sw,{w:1024,h:1024},state);if(!cv)return toast('تعذر تحميل العينة',true);const tmp=document.createElement('canvas');tmp.width=cv.width||cv.naturalWidth;tmp.height=cv.height||cv.naturalHeight;tmp.getContext('2d').drawImage(cv,0,0);pushUndo();const nr=createGalleryRollSlot({id:uid('slot'),name:sw.name||sw.code||'رول الكتالوج',source:'custom',customDataUrl:tmp.toDataURL('image/png'),customSku:sw.code||'',repeatWidthCm:clampNumber(sw.w,10,800,80),repeatLengthCm:clampNumber(sw.h,10,800,80)});g.rolls.push(nr);selectedGalleryRollId=nr.id;renderAll();}catch(err){toast(err.message,true);}});
+      if(curRoll){
+        const rollChange=(id,key,parse=v=>v)=>on(id,'change',e=>{pushUndo();curRoll[key]=parse(e.target.value);renderAll();});
+        rollChange('gRollName','name',v=>v.trim().slice(0,80)||'رول');rollChange('gColorCode','colorCode',v=>v.slice(0,40));
+        on('gPlainCarpet','change',e=>{pushUndo();curRoll.plainCarpet=e.target.checked;renderAll();});rollChange('gPileType','pileType');on('gPileEnabled','change',e=>{pushUndo();curRoll.pileEnabled=e.target.checked;renderAll();});
+        panel.querySelectorAll('[data-gpile]').forEach(el=>el.onchange=()=>{pushUndo();curRoll[el.dataset.gpile]=clampNumber(el.value,+el.min,+el.max,+el.defaultValue);renderAll();});
+        on('gInspectSpin','input',e=>{galleryCompareSpin=+e.target.value;render();});
+        on('gResetSpin','click',()=>{galleryCompareSpin=0;renderAll();});
+        const preview=panel.querySelector('#gRepeatPreview');
+        const previewDraw=async()=>{try{const t=await getGalleryUnit(resolved,curRoll,uv.orientationDeg,{project:state},null);if(!t||!preview.isConnected)return;const ctx=preview.getContext('2d');for(let y=0;y<3;y++)for(let x=0;x<3;x++)ctx.drawImage(t,x*90,y*60,90,60);}catch{}};
+        preview?.closest('details')?.addEventListener('toggle',e=>{if(e.target.open)previewDraw();});
+        on('gCropApply','click',()=>{pushUndo();curRoll.cropRect=normalizeCropRect({x:+panel.querySelector('#gCropX').value/100,y:+panel.querySelector('#gCropY').value/100,width:+panel.querySelector('#gCropW').value/100,height:+panel.querySelector('#gCropH').value/100});invalidateCaches();renderAll();});
+        on('gCropReset','click',()=>{pushUndo();delete curRoll.cropRect;invalidateCaches();renderAll();});
+      }
       panel.querySelector('#gTpl').onchange = e => { pushUndo(); g.template = e.target.value; render(); };
       panel.querySelector('#chkCompareLock').onchange = e => { pushUndo(); g.compareLocked = e.target.checked; render(); };
-      panel.querySelector('#btnUploadCustomRoll').onclick = () => document.getElementById('hiddenCustomRoll').click();
+      panel.querySelector('#btnUploadCustomRoll').onclick = () => {galleryReplaceId=null;document.getElementById('hiddenCustomRoll').click();};
       panel.querySelector('#addRoll').onclick = () => {
         if (g.rolls.length >= GALLERY_LIMITS.MAX_ROLLS) return toast(`الحد الأقصى ${GALLERY_LIMITS.MAX_ROLLS} رولًا`, true);
         pushUndo();
@@ -3844,13 +3945,10 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
       pushUndo();
       paintMaskAt(p, d);
     } else if (currentStage === 'gallery') {
-      for (const box of galleryHitBoxes) {
-        if (p.x >= box.x && p.x <= box.x + box.w && p.y >= box.y && p.y <= box.y + box.h) {
-          selectedGalleryRollId = box.id;
-          renderAll();
-          return;
-        }
-      }
+      if(e.button!==0 || !lastGalleryCamera)return;
+      galleryDrag={x:p.x,y:p.y,camera:JSON.parse(JSON.stringify(lastGalleryCamera)),moved:false,
+        hit:galleryHitBoxes.find(b=>p.x>=b.x&&p.x<=b.x+b.w&&p.y>=b.y&&p.y<=b.y+b.h)?.id};
+      canvas.setPointerCapture(e.pointerId);
     } else if (currentStage === 'room') {
       if (roomTool === 'pan' || e.button === 1) {
         panningRoom = true;
@@ -3894,6 +3992,17 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
     const p = getCanvasPos(e);
     const d = getActiveDesign();
 
+    if(galleryDrag&&currentStage==='gallery'){
+      const dx=p.x-galleryDrag.x,dy=p.y-galleryDrag.y;
+      if(Math.hypot(dx,dy)<5&&!galleryDrag.moved)return;
+      if(!galleryDrag.moved){pushUndo();galleryDrag.moved=true;}
+      const {camera}=galleryDrag, v=camera.position.map((n,i)=>n-camera.target[i]);
+      const r=Math.hypot(...v), az=Math.atan2(v[0],v[2])-dx*.005;
+      const el=clamp(Math.asin(v[1]/r)+dy*.005,-.06,Math.PI/2-.015);
+      const position=[r*Math.cos(el)*Math.sin(az),r*Math.sin(el),r*Math.cos(el)*Math.cos(az)].map((n,i)=>n+camera.target[i]);
+      state.gallery.viewPreset='custom';state.gallery.customCamera={position,target:camera.target,fov:camera.fov};viewZoom=1;
+      render();return;
+    }
     if (draggingHandle >= 0 && sourceTransform) {
       d.perspectivePts[draggingHandle] = {
         x: Math.round(clamp((p.x - sourceTransform.ox) / sourceTransform.scale, 0, sourceTransform.imgW)),
@@ -3922,6 +4031,8 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
   });
 
   window.addEventListener('pointerup', () => {
+    if(galleryDrag){const drag=galleryDrag;galleryDrag=null;if(currentStage==='gallery'){if(!drag.moved&&drag.hit)selectedGalleryRollId=drag.hit;renderAll();}}
+
     if (draggingHandle >= 0) {
       const d = getActiveDesign();
       if (!isQuadConvex(d.perspectivePts) || polygonArea(d.perspectivePts) < 100) {
@@ -4128,37 +4239,30 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
 
   // Upload standalone custom roll image (Identity Separation - ROKA-OI-01)
   document.getElementById('hiddenCustomRoll').onchange = async e => {
-    const file = e.target.files[0];
-    e.target.value = '';
-    if (!file) return;
-    if (state.gallery.rolls.length >= GALLERY_LIMITS.MAX_ROLLS) {
-      toast(`الحد الأقصى ${GALLERY_LIMITS.MAX_ROLLS} رولًا`, true);
-      return;
+    const files=Array.from(e.target.files); e.target.value='';
+    const replace=galleryReplaceId;galleryReplaceId=null;
+    if(!files.length)return;
+    const g=state.gallery, capacity=replace?1:GALLERY_LIMITS.MAX_ROLLS-g.rolls.length;
+    if(capacity<=0)return toast('بلغت الحد الأقصى للرولات',true);
+    let added=0;const failed=[];
+    for(const file of files.slice(0,capacity)){
+      try{
+        const v=await validateAndReadImageFile(file);
+        if(!v.ok)throw new Error(v.error||'تعذر قراءة الصورة');
+        await loadImage(v.dataUrl);
+        if(added===0)pushUndo();
+        if(replace){
+          const r=g.rolls.find(x=>x.id===replace);if(!r)throw new Error('الرول غير موجود');
+          Object.assign(r,{source:'custom',isCustomUpload:true,customDataUrl:v.dataUrl,customSku:sanitizeCustomRollSku(r.customSku),targetZoneId:null,zoneOverrides:{},cropRect:null});
+          selectedGalleryRollId=r.id;
+        }else{
+          const r=createGalleryRollSlot({id:uid('slot'),name:file.name.replace(/\.[^.]+$/,'').slice(0,40),source:'custom',customDataUrl:v.dataUrl,repeatWidthCm:80,repeatLengthCm:clampNumber(80*v.height/Math.max(1,v.width),10,800,80)});
+          g.rolls.push(r);selectedGalleryRollId=r.id;
+        }
+        added++;
+      }catch(err){failed.push(file.name+': '+err.message);}
     }
-    try {
-      const validated = await validateAndReadImageFile(file);
-      if (!validated.ok) return toast(validated.error || 'تعذر قراءة صورة الرول', true);
-      await loadImage(validated.dataUrl);
-      pushUndo();
-      const nr = createGalleryRollSlot({
-        id: uid('slot'),
-        name: file.name.replace(/\.[^.]+$/, '').slice(0, 20),
-        source: 'custom',
-        customDataUrl: validated.dataUrl,
-        customSku: '',
-        heightM: 4.0,
-        diameterCm: 40,
-        scaleMode: 'physical',
-        repeatWidthCm: 80,
-        repeatLengthCm: clampDimCm(+(80 * (validated.height / Math.max(1, validated.width))).toFixed(1))
-      });
-      state.gallery.rolls.push(nr);
-      selectedGalleryRollId = nr.id;
-      toast('تم رفع رول مخصص مستقل بدون تسريب رموز FL-*');
-      renderAll();
-    } catch (err) {
-      toast(err?.message || 'تعذر قراءة صورة الرول', true);
-    }
+    if(added){invalidateCaches();renderAll();}toast(added+' خامة تم تحميلها'+(failed.length?' · تعذر '+failed.length:''),!added);
   };
 
   document.getElementById('btnUndo').onclick = () => {
@@ -4201,8 +4305,14 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
       }
       const isBoard = currentStage === 'catalog' && catalogViewMode === 'board';
       const snap = JSON.parse(JSON.stringify(state));
-      const w = isBoard ? Math.round(snap.catalog.boardW * 20) : 1920;
-      const h = isBoard ? Math.round(snap.catalog.boardH * 20) : 1080;
+      const isGallery=currentStage==='gallery';
+      const galleryExport=normalizeGallerySettings(snap.gallery);
+      const dims=isGallery?resolveGalleryExportDimensions(galleryExport.exportLongEdge,galleryExport.exportAspect):{width:1920,height:1080};
+      const w=isBoard?Math.round(snap.catalog.boardW*20):dims.width;
+      const h=isBoard?Math.round(snap.catalog.boardH*20):dims.height;
+      const format=isGallery?galleryExport.exportFormat:'png';
+      if(isGallery&&galleryExport.exportClean){snap.gallery.labelMode='clean';snap.gallery.showCollectionTitle=false;snap.gallery.showHeightIndicator=false;}
+
       const blob = await renderExport(w, h, async (ec, ew, eh) => {
         if (isBoard) await drawBoardStage(ec, ew, eh, 'export', snap);
         else if (currentStage === 'roll') await drawRollStage(ec, ew, eh);
@@ -4212,8 +4322,8 @@ import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './g
           const tex = await renderTextureCanvas(getActiveDesign(snap), getActiveDesign(snap).activeColorwayId, { fresh: true });
           if (tex) ec.drawImage(tex, 0, 0, ew, eh);
         }
-      }, 'image/png');
-      downloadBlob(blob, `carpet-studio-${currentStage}-${w}x${h}.png`);
+      }, 'image/'+format);
+      downloadBlob(blob, `carpet-studio-${currentStage}-${w}x${h}.${format==='jpeg'?'jpg':format}`);
       toast(`تم التصدير بأبعاد ${w}×${h} px`);
     } catch (err) {
       toast(err.message, true);

@@ -1,6 +1,7 @@
 /** Physical gallery surface adapter. u = height (top to bottom), v = length around the roll.
  * ROKA repeat conventions (rollGalleryMath.ts); existing Carpet Design zone/layer model.
- * No automatic border conversion or minimum band widths.
+ * Each gallery slot uses only its chosen design/colorway across the entire surface.
+ * Base roll zones remain untouched; no inherited upper/lower borders.
  */
 import { computeRollUvMetrics, surfacePointOnCylinder } from './rollGalleryMath.js';
 
@@ -47,33 +48,41 @@ export async function paintGallerySurface({ resolved, uv, rect, width, height, b
     c.fillStyle = pattern;
     c.fillRect(bounds.y,bounds.x,bounds.h,bounds.w);
   };
-  if (resolved.isCustomUpload) {
-    const tile = await fetchTile(null, uv.orientationDeg);
-    paint(tile, {x:rect.u,y:rect.v,w:rect.w,h:rect.h}, uv.effectiveRepeatWidthM*100,uv.effectiveRepeatLengthM*100,0,0,false);
-  } else {
-    const zones = mapGalleryZones(resolved.zones || [], baseWidthCm, uv.heightM*100);
-    // The physical roll length repeats only for display outside the stored longitudinal range
-    // (e.g. at the back seam while turning). Keep zone positions and layer ordering.
-    const length = Math.max(1, resolved.lengthCm || rect.h);
-    const first = Math.floor(rect.v / length), last = Math.floor((rect.v+rect.h-1e-7)/length);
-    for (const z of zones) {
-      if (!z.ok || z.x >= rect.u+rect.w || z.x+z.w <= rect.u) continue;
-      const primary = z.id === resolved.targetZoneId;
-      const angle = primary ? uv.orientationDeg : (z.rotDeg || 0);
-      const tile = await fetchTile(z, angle);
-      const swap = Math.abs(angle % 180) === 90;
-      const repV = primary ? uv.effectiveRepeatWidthM*100 : Math.max(1,swap ? z.repeatHCm : z.repeatWCm);
-      const repU = primary ? uv.effectiveRepeatLengthM*100 : Math.max(1,swap ? z.repeatWCm : z.repeatHCm);
-      for (let k=first;k<=last;k++) {
-        const y = z.y + k*length;
-        if (y >= rect.v+rect.h || y+z.h <= rect.v) continue;
-        paint(tile,{...z,y},repV,repU,
-          (z.anchor==='zone' ? y : k*length)+(z.offsetY||0),
-          (z.anchor==='zone' ? z.x : 0)+(z.offsetX||0),
-          z.design?.type==='rug');
-      }
-    }
-  }
+  const selected=resolved.isCustomUpload?null:(resolved.primaryZone || resolved.zones?.find(z=>z.id===resolved.targetZoneId));
+  if(!resolved.isCustomUpload && !selected?.ok) throw new Error('خامة الرول المحدد غير متاحة');
+  const tile=await fetchTile(selected,uv.orientationDeg);
+  if(!tile) throw new Error('تعذر تحميل خامة الرول');
+  // Repeat across ALL physical height and circumference, no unrelated base-roll zones.
+  // ROKA carpet display uses the complete selected texture even when it is linked to a zone.
+  const bounds={x:rect.u,y:rect.v,w:rect.w,h:rect.h};
+  paint(tile,bounds,uv.effectiveRepeatWidthM*100,uv.effectiveRepeatLengthM*100,
+    0,0,false);
   c.resetTransform();
   return canvas;
+}
+
+/** Gallery swatch mode: ROKA plainCarpetRenderer high-pass detail and
+ * cosine cross-fade of half-tile shifted samples. Opt in for plain carpet only. */
+export function buildPlainCarpetTile(source, detailClarity=.75) {
+  const make=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c;};
+  const n=256, work=make(n,n), wc=work.getContext('2d',{willReadFrequently:true});
+  wc.drawImage(source,0,0,n,n);
+  const small=make(24,24), blur=make(n,n), bc=blur.getContext('2d',{willReadFrequently:true});
+  small.getContext('2d').drawImage(work,0,0,24,24);bc.drawImage(small,0,0,n,n);
+  const src=wc.getImageData(0,0,n,n).data, low=bc.getImageData(0,0,n,n).data;
+  const detail=new Float32Array(n*n*3), avg=[0,0,0], mean=[0,0,0];
+  for(let i=0;i<n*n;i++)for(let k=0;k<3;k++){avg[k]+=src[4*i+k];const d=src[4*i+k]-low[4*i+k];detail[3*i+k]=d;mean[k]+=d;}
+  for(let k=0;k<3;k++){avg[k]/=n*n;mean[k]/=n*n;}
+  const out=wc.createImageData(n,n), gain=Math.max(0,Math.min(1,detailClarity));
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    const x1=(x+n/2)%n,y1=(y+n/2)%n,wx=.5-.5*Math.cos(x/n*2*Math.PI),wy=.5-.5*Math.cos(y/n*2*Math.PI);
+    const p=4*(y*n+x);
+    for(let k=0;k<3;k++){
+      const a=detail[3*(y*n+x)+k]*wx+detail[3*(y*n+x1)+k]*(1-wx);
+      const b=detail[3*(y1*n+x)+k]*wx+detail[3*(y1*n+x1)+k]*(1-wx);
+      out.data[p+k]=avg[k]+(a*wy+b*(1-wy)-mean[k])*gain;
+    }
+    out.data[p+3]=255;
+  }
+  wc.putImageData(out,0,0);return work;
 }
