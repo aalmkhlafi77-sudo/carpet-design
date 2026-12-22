@@ -322,6 +322,45 @@
       touch-action: none;
     }
 
+    /* Gallery preview uses its own real render size, not the legacy 960×600 aspect. */
+    .gallery-quick-views {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      overflow-x: auto;
+      flex: 0 0 auto;
+      background: #0e121a;
+      border-bottom: 1px solid var(--border);
+    }
+    .gallery-quick-views[hidden] { display: none; }
+    .gallery-quick-views button {
+      flex: 1 0 auto;
+      min-height: 32px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .gallery-quick-views button[aria-pressed="true"] {
+      color: #f4d875;
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .viewport.gallery-viewport {
+      display: block;
+      padding: 4px;
+      overflow: hidden;
+      min-height: 0;
+      background: #0b0e14;
+    }
+    .gallery-viewport #mainCanvas {
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      max-height: none;
+      display: block;
+      box-shadow: none;
+    }
+
     aside.props {
       background: var(--panel);
       border-right: 1px solid var(--border);
@@ -821,7 +860,7 @@
         background: #fff !important;
         color: #111 !important;
       }
-      header, nav.stages, .canvas-bar, aside.props, .toast, #mainCanvas, .modal-backdrop, .flipbook-view {
+      header, nav.stages, .canvas-bar, .gallery-quick-views, aside.props, .toast, #mainCanvas, .modal-backdrop, .flipbook-view {
         display: none !important;
       }
       .app, .workspace, main.center, .viewport, .book-view {
@@ -911,6 +950,15 @@
           <button id="btnZoomReset" class="btn-sm">ملاءمة</button>
           <button class="teal btn-sm" id="btnQuickExport">تصدير PNG</button>
         </div>
+      </div>
+
+      <div class="gallery-quick-views" id="galleryQuickViews" role="group" aria-label="زوايا عرض الرولات" hidden>
+        <button type="button" data-gallery-view="closeup" aria-pressed="false">رول مقرب</button>
+        <button type="button" data-gallery-view="closeup_group" aria-pressed="false">مجموعة مقربة</button>
+        <button type="button" data-gallery-view="texture_detail" aria-pressed="false">تفصيل النسيج</button>
+        <button type="button" data-gallery-view="full_showroom" aria-pressed="false">المعرض كامل</button>
+        <button type="button" data-gallery-view="floor_carpet" aria-pressed="false">الأرضية</button>
+        <button type="button" data-gallery-view="top_down" aria-pressed="false">أعلى 90°</button>
       </div>
 
       <div class="viewport" id="viewport">
