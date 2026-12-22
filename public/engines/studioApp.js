@@ -46,6 +46,7 @@ import {
 } from './designCommercialBridge.js';
 
 import { makeQrSvg } from './qrHelper.js';
+import { gallerySurfaceRect, surfaceTextureSize, paintGallerySurface } from './gallerySurface.js';
 
 (() => {
   'use strict';
@@ -325,9 +326,17 @@ import { makeQrSvg } from './qrHelper.js';
   /**
    * Single source of truth for resolving any gallery roll's appearance and decoupled identity.
    */
+  function effectiveGalleryRoll(project, roll) {
+    const first=project.gallery?.rolls?.[0];
+    return roll && first && project.gallery.compareLocked ? {
+      ...roll, heightM:first.heightM, diameterCm:first.diameterCm, rotationDeg:first.rotationDeg,
+      surfaceOriginVCm:first.surfaceOriginVCm, windingSign:first.windingSign
+    } : roll;
+  }
+
   function resolveRollAppearance(project, galleryRollId) {
     const baseRoll = project.roll;
-    const gRoll = project.gallery?.rolls?.find(r => r.id === galleryRollId) || null;
+    const gRoll = effectiveGalleryRoll(project, project.gallery?.rolls?.find(r => r.id === galleryRollId) || null);
 
     // Custom standalone roll (Identity Separation - ROKA-OI-01)
     if (gRoll && (gRoll.isCustomUpload || gRoll.source === 'custom') && gRoll.customDataUrl) {
@@ -755,6 +764,15 @@ import { makeQrSvg } from './qrHelper.js';
     c.imageSmoothingQuality = 'high';
     c.fillStyle = '#181c24';
     c.fillRect(0, 0, out.width, out.height);
+
+    if (rollOrResolved.galleryRoll) {
+      const surface = await renderGalleryPhysicalSurface(rollOrResolved, rollOrResolved.uv, rectCm,
+        out.height, out.width, project, options);
+      c.setTransform(0, 1, 1, 0, 0, 0);
+      c.drawImage(surface, 0, 0);
+      c.resetTransform();
+      return out;
+    }
 
     // Custom standalone roll rendering driven directly by computeRollUvMetrics
     if (rollOrResolved.isCustomUpload && rollOrResolved.customDataUrl) {
@@ -1804,7 +1822,134 @@ import { makeQrSvg } from './qrHelper.js';
     c.drawImage(tmp, cx - halfW, capCy - halfH);
   }
 
+  // Gallery-only adapter. The same physical atlas serves the 3D body, flat inset and samples.
+  async function renderGalleryPhysicalSurface(resolved, uv, rect, width, height, project, opts = {}) {
+    return paintGallerySurface({
+      resolved, uv, rect, width, height, baseWidthCm: project.roll.widthCm,
+      fetchTile: async (zone, angle) => {
+        const raw = zone
+          ? await renderTextureCanvas(zone.design, zone.colorwayId, { project, ...opts })
+          : await loadImage(resolved.customDataUrl);
+        return raw ? getRotatedTileCanvas(raw, angle) : null;
+      }
+    });
+  }
+
+  let galleryRenderRevision = 0;
+  let galleryFallbackWarned = false;
+  let galleryModulePromise;
   async function drawGalleryStage(c, W, H, mode = 'editor', project = state, opts = {}) {
+    const editor = mode === 'editor';
+    const revision = editor ? ++galleryRenderRevision : 0;
+    if (editor) canvas.dataset.galleryRenderer='rendering';
+    const isCurrent = () => !editor || (revision === galleryRenderRevision && currentStage === 'gallery');
+    const strictNeutral = Boolean(neutralLight);
+    const list = project.gallery.rolls.slice(0, GALLERY_LIMITS.MAX_ROLLS);
+    if (!list.length) { c.fillStyle='#111722'; c.fillRect(0,0,W,H); galleryHitBoxes=[]; return; }
+    const selected = list.find(r => r.id === selectedGalleryRollId) || list[0];
+    const template = project.gallery.template || 'warm';
+    const g=project.gallery;
+    const frame=document.createElement('canvas');frame.width=W;frame.height=H;
+    const f=frame.getContext('2d');
+    try {
+      const module = await (galleryModulePromise ||= import('./gallery3D.js'));
+      if (!isCurrent()) return;
+      const rows=[];
+      for(const roll of list) {
+        const eff = effectiveGalleryRoll(project, roll);
+        const uv=computeRollUvMetrics(eff);
+        const resolved=resolveRollAppearance(project,roll.id);
+        const rect=gallerySurfaceRect(eff,uv);
+        const size=surfaceTextureSize(rect,editor?(list.length>8?1024:1536):2048);
+        const surface=await renderGalleryPhysicalSurface(resolved,uv,rect,size.width,size.height,project,opts);
+        if(!isCurrent())return;
+        rows.push({roll:eff,uv,resolved,surface});
+      }
+      const panelW=editor?Math.min(175,Math.round(W*.19)):0;
+      const sceneW=W-panelW;
+      const columns=Math.min(list.length,Math.max(1,Math.floor(W/(editor?152:210))));
+      const legendRows=Math.ceil(list.length/columns);
+      const labelHeight=editor?33:48;
+      const legendH=legendRows*labelHeight+12;
+      const sceneH=H-legendH;
+      const result=module.renderThreeGallery({rows,width:sceneW,height:sceneH,template,neutral:strictNeutral,
+        zoom:editor?viewZoom:1,decorCount:g.decorCount,spacingCm:2});
+      if(!isCurrent())return;
+      f.fillStyle='#10151e';f.fillRect(0,0,W,H);
+      f.drawImage(result.canvas,0,0);
+      // Reference showroom numbering: no crowding of full descriptions between tight rolls.
+      const hits=[];
+      const markerR=editor?9:14;
+      for(let i=0;i<result.bounds.length;i++){
+        const b=result.bounds[i], active=editor&&b.id===selected.id;
+        const cx=b.cx, cy=b.baseY+markerR+6;
+        if(active){
+          f.strokeStyle='#20c5a8';f.lineWidth=1.6;
+          f.strokeRect(b.x-2,b.y-2,b.w+4,b.h+4);
+          f.strokeStyle='#f36b65';f.beginPath();
+          f.moveTo(b.center.x-5,b.center.y);f.lineTo(b.center.x+5,b.center.y);
+          f.moveTo(b.center.x,b.center.y-5);f.lineTo(b.center.x,b.center.y+5);f.stroke();
+        }
+        if(cx>=markerR&&cx<=sceneW-markerR&&cy<=sceneH-markerR){
+          f.fillStyle=active?'#d4af37':'#10151e';f.strokeStyle='#d4af37';f.lineWidth=1.3;
+          f.beginPath();f.arc(cx,cy,markerR,0,Math.PI*2);f.fill();f.stroke();
+          f.fillStyle=active?'#111722':'#f4db9a';f.font=`bold ${editor?10:15}px Cairo,sans-serif`;
+          f.textAlign='center';f.textBaseline='middle';f.fillText(String(i+1),cx,cy);
+        }
+        hits.push({id:b.id,x:b.x,y:b.y,w:b.w,h:b.h});
+      }
+      f.textBaseline='alphabetic';
+      // Compact legend uses measured cell widths, independent of roll diameter.
+      const cellW=W/columns;
+      for(let i=0;i<rows.length;i++){
+        const row=rows[i],x=(i%columns)*cellW,y=sceneH+Math.floor(i/columns)*labelHeight+7;
+        f.fillStyle='#1b2430';f.fillRect(x+3,y,cellW-6,labelHeight-3);
+        f.textAlign='right';f.fillStyle='#f0e1ae';f.font=`bold ${editor?11:16}px Cairo,sans-serif`;
+        f.fillText(`${i+1}. ${row.roll.name}`,x+cellW-9,y+(editor?12:18),cellW-16);
+        f.fillStyle='#c1cbda';f.font=`${editor?9:13}px Cairo,sans-serif`;
+        f.fillText(`${row.resolved.identity.sku}  ·  ${row.uv.heightM.toFixed(2)} m / Ø ${row.uv.diameterCm} cm`,x+cellW-9,y+(editor?24:36),cellW-16);
+        hits.push({id:row.roll.id,x:x+3,y,w:cellW-6,h:labelHeight-3});
+      }
+      if(editor){
+        const row=rows.find(x=>x.roll.id===selected.id);
+        const bx=sceneW+6, bw=panelW-12, top=14;
+        f.fillStyle='#111722';f.fillRect(bx,top,bw,sceneH-28);
+        f.strokeStyle='#2d3745';f.strokeRect(bx,top,bw,sceneH-28);
+        const {surface,uv,roll,resolved}=row;
+        // Center half of the SAME atlas; preserve physical width/height ratio.
+        const arc=uv.circumferenceM*50, hCm=uv.heightM*100;
+        const sc=Math.min((bw-20)/arc,(sceneH-172)/hCm);
+        const pw=Math.max(1,arc*sc),ph=Math.max(1,hCm*sc);
+        const px=bx+(bw-pw)/2,py=top+38;
+        f.drawImage(surface,surface.width/4,0,surface.width/2,surface.height,px,py,pw,ph);
+        f.strokeStyle='#d4af37';f.strokeRect(px,py,pw,ph);
+        f.strokeStyle='#f36b65';f.beginPath();f.moveTo(px+pw/2-6,py+ph/2);f.lineTo(px+pw/2+6,py+ph/2);
+        f.moveTo(px+pw/2,py+ph/2-6);f.lineTo(px+pw/2,py+ph/2+6);f.stroke();
+        f.textAlign='right';f.fillStyle='#e8edf5';f.font='bold 11px Cairo,sans-serif';
+        f.fillText('معاينة مسطحة · '+roll.name,bx+bw-8,top+20,bw-16);
+        f.font='10px Cairo,sans-serif';
+        const center=surfacePointOnCylinder(.5,.5,roll,uv);
+        const lines=[`المحيط: ${uv.circumferenceM.toFixed(2)} م`,`الواجهة: ${Math.round(arc)} سم`,
+          `الارتفاع: ${uv.heightM.toFixed(2)} م · Ø ${uv.diameterCm}`,
+          `التكرار: ${uv.repeatWidthCmDisplay} × ${uv.repeatLengthCmDisplay}`,
+          `u=${center.uCm.toFixed(0)} · v=${center.vCm.toFixed(1)} سم`,resolved.isCustomUpload?'رول مخصص مستقل':'مرتبط بتصميم'];
+        lines.forEach((line,i)=>f.fillText(line,bx+bw-8,py+ph+17+i*15,bw-16));
+      } else {
+        f.textAlign='right';f.fillStyle='#f2ead6';f.font='bold 19px Cairo,sans-serif';
+        f.fillText(project.collectionName || 'معرض الرولات',W-22,31,W-44);
+      }
+      c.drawImage(frame,0,0);
+      if(editor) {galleryHitBoxes=hits;canvas.dataset.galleryRenderer='webgl';}
+    } catch(err) {
+      if(!isCurrent())return;
+      // Capability fallback only, retaining existing app functionality for older devices.
+      if (!galleryFallbackWarned) {console.warn('Gallery WebGL fallback:',err);galleryFallbackWarned=true;}
+      await drawGalleryStageFallback(f,W,H,mode,project,opts);
+      if(isCurrent()){c.drawImage(frame,0,0);if(editor)canvas.dataset.galleryRenderer='canvas-fallback';}
+    }
+  }
+
+  async function drawGalleryStageFallback(c, W, H, mode = 'editor', project = state, opts = {}) {
     const g = project.gallery;
     const isEditor = mode === 'editor';
     const isExport = mode === 'export';
@@ -1847,16 +1992,7 @@ import { makeQrSvg } from './qrHelper.js';
     const sumDM = effRolls.reduce((s, r) => s + clampNumber(r.diameterCm, GALLERY_LIMITS.MIN_DIAMETER_CM, GALLERY_LIMITS.MAX_DIAMETER_CM, 40) / 100, 0);
     const effectiveMaxHeightM = maxHM + maxDM * capFactor * 1.15;
     const pxPerMByH = (maxAvailH * 0.93) / Math.max(0.5, effectiveMaxHeightM);
-    const targetSpanM = (availW * 0.72) / Math.max(1, pxPerMByH);
-    const autoSpacingCm = list.length > 1
-      ? ((targetSpanM - sumDM) / (list.length - 1)) * 100
-      : 40;
-    const spacingCm = clampNumber(
-      autoSpacingCm,
-      list.length <= 6 ? 26 : 12,
-      list.length <= 3 ? 150 : list.length <= 6 ? 105 : list.length <= 10 ? 52 : 28,
-      36
-    );
+    const spacingCm = 2; // ROKA compact default
     const layout = computeGalleryRowLayout(effRolls, spacingCm, 34, availW / Math.max(1, H));
 
     const pxPerMByW = (availW * 0.90) / Math.max(0.8, layout.totalSpanM);
@@ -3016,7 +3152,7 @@ import { makeQrSvg } from './qrHelper.js';
       const resolved = curRoll ? resolveRollAppearance(state, curRoll.id) : null;
       const tZone = resolved?.zones?.find(z => z.id === targetZoneId);
       const tDesign = state.designs.find(x => x.id === tZone?.designId) || d;
-      const uv = curRoll ? computeRollUvMetrics(curRoll) : null;
+      const uv = curRoll ? computeRollUvMetrics(effectiveGalleryRoll(state,curRoll)) : null;
       const idInfo = resolved?.identity;
 
       panel.innerHTML = `
@@ -3896,6 +4032,7 @@ import { makeQrSvg } from './qrHelper.js';
     btn.onclick = () => {
       document.querySelectorAll('#stageNav .stage-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
+      galleryRenderRevision++;
       currentStage = btn.dataset.stage;
       const hints = {
         source: 'المصدر والقص وتصحيح المنظور الرباعي',
